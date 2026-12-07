@@ -286,6 +286,9 @@ export type DashboardApiResult = {
   code?: string;
   cwd?: string;
   version?: string;
+  productVersion?: string;
+  bootCommit?: string | null;
+  instanceId?: string;
   queue?: Array<{ id?: string; kind?: string; [key: string]: unknown }>;
   item?: { id?: string; kind?: string; [key: string]: unknown };
   sessionStatus?: DashboardSessionStatus;
@@ -387,6 +390,10 @@ export type DashboardActivity = {
   kind?: string;
   summary?: string;
   toolName?: string;
+  toolDraft?: boolean;
+  toolDraftLabel?: string;
+  toolDraftStatus?: string;
+  round?: number;
   waitFor?: unknown;
   wakeParent?: boolean | null;
   wakePromptQueued?: boolean;
@@ -500,6 +507,7 @@ export type DashboardStreamEvent = {
   changeStats?: DashboardTurnChangeStats;
   queuedKind?: string;
   text?: string;
+  sourceAppendix?: string;
   attachments?: unknown[];
   goal?: DashboardUiState["goal"] | Record<string, unknown>;
   permission?: { mode?: string; [key: string]: unknown };
@@ -571,6 +579,7 @@ export type DashboardUiState = {
   eventStaleTimer: ReturnType<typeof setTimeout> | null;
   lastEventAt: number;
   permissionMode: string;
+  highPerformanceMode: boolean;
   goal: {
     enabled: boolean;
     status: string;
@@ -616,6 +625,8 @@ export type DashboardUiState = {
   deleteConfirmSessionId: string;
   files: DashboardFile[];
   previewPath: string;
+  fileCategory: "process" | "delivery";
+  followFiles: boolean;
   liveTitle: string;
   liveActivities: Map<string | undefined, DashboardActivity>;
   backgroundSubagents: Map<string | undefined, DashboardActivity>;
@@ -685,12 +696,17 @@ export type DashboardUiState = {
   modelCapabilityProbeRunning: boolean;
   modelCapabilityProbeError: string;
   modelCapabilityDiscoveryToken: string;
+  modelCatalogTestKey: string;
+  modelCatalogTestResults: Record<string, { tone: string; message: string }>;
   modelSwitching: boolean;
   reasoningEffortSwitching: boolean;
   deletingModelKey: string;
   deleteConfirmModelKey: string;
   deletingGatewayProfileId: string;
   deleteConfirmGatewayProfileId: string;
+  draftEpoch: number;
+  processOrder: number;
+  toolActivityCards: Map<string, { node: HTMLElement; order: number }>;
   assistantDrafts: Map<string, {
     round?: number | null;
     text?: string;
@@ -767,6 +783,7 @@ export const state: DashboardUiState = {
   eventStaleTimer: null,
   lastEventAt: 0,
   permissionMode: "plan",
+  highPerformanceMode: false,
   goal: {
     enabled: false,
     status: "off",
@@ -812,6 +829,8 @@ export const state: DashboardUiState = {
   deleteConfirmSessionId: "",
   files: [],
   previewPath: "",
+  fileCategory: "process",
+  followFiles: true,
   liveTitle: "",
   liveActivities: new Map<string, DashboardActivity>(),
   backgroundSubagents: new Map(),
@@ -867,12 +886,17 @@ export const state: DashboardUiState = {
   modelCapabilityProbeRunning: false,
   modelCapabilityProbeError: "",
   modelCapabilityDiscoveryToken: "",
+  modelCatalogTestKey: "",
+  modelCatalogTestResults: {},
   modelSwitching: false,
   reasoningEffortSwitching: false,
   deletingModelKey: "",
   deleteConfirmModelKey: "",
   deletingGatewayProfileId: "",
   deleteConfirmGatewayProfileId: "",
+  draftEpoch: 0,
+  processOrder: 0,
+  toolActivityCards: new Map(),
   assistantDrafts: new Map(),
   transcriptPaging: {
     cursor: null,
@@ -955,6 +979,7 @@ export const els = {
   sendButton: document.querySelector("#send-button"),
   permissionMode: document.querySelector("#permission-mode"),
   goalMode: document.querySelector("#goal-mode"),
+  highPerformanceMode: document.querySelector<HTMLButtonElement>("#high-performance-mode"),
   goalConfirmPanel: document.querySelector("#goal-confirm-panel"),
   goalTextPanel: document.querySelector("#goal-text-panel"),
   goalStatusBar: document.querySelector("#goal-status-bar"),
@@ -1052,3 +1077,33 @@ export const PREVIEW_WIDTH_DEFAULT = 360;
 export const PREVIEW_WIDTH_MIN = 300;
 export const PREVIEW_WIDTH_MAX = 640;
 export const PREVIEW_WORKSPACE_MIN = 520;
+
+const HIGH_PERFORMANCE_MODE_STORAGE_PREFIX = "ant-code-dashboard-high-performance-mode:";
+const highPerformanceModes = new Map<string, boolean>();
+
+export function readHighPerformanceMode(sessionId: string | null): boolean {
+  const key = HIGH_PERFORMANCE_MODE_STORAGE_PREFIX + (sessionId ?? "draft");
+  const defaultMode = document.documentElement.classList.contains("taxamask-embed");
+  try {
+    const storage = sessionId ? window.localStorage : window.sessionStorage;
+    const saved = storage.getItem(key);
+    return saved == null ? defaultMode : saved === "true";
+  } catch {
+    return highPerformanceModes.get(key) ?? defaultMode;
+  }
+}
+
+export function saveHighPerformanceMode(sessionId: string | null, enabled: boolean) {
+  const key = HIGH_PERFORMANCE_MODE_STORAGE_PREFIX + (sessionId ?? "draft");
+  highPerformanceModes.set(key, enabled);
+  try {
+    const storage = sessionId ? window.localStorage : window.sessionStorage;
+    storage.setItem(key, String(enabled));
+  } catch {
+    // Keep the preference in memory when browser storage is unavailable.
+  }
+}
+
+export function saveDraftHighPerformanceMode(sessionId: string) {
+  saveHighPerformanceMode(sessionId, state.highPerformanceMode);
+}

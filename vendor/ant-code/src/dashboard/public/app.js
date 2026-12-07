@@ -50,6 +50,7 @@ var state = {
   eventStaleTimer: null,
   lastEventAt: 0,
   permissionMode: "plan",
+  highPerformanceMode: false,
   goal: {
     enabled: false,
     status: "off",
@@ -98,6 +99,8 @@ var state = {
   deleteConfirmSessionId: "",
   files: [],
   previewPath: "",
+  fileCategory: "process",
+  followFiles: true,
   liveTitle: "",
   liveActivities: /* @__PURE__ */ new Map(),
   backgroundSubagents: /* @__PURE__ */ new Map(),
@@ -186,12 +189,17 @@ var state = {
   modelCapabilityProbeRunning: false,
   modelCapabilityProbeError: "",
   modelCapabilityDiscoveryToken: "",
+  modelCatalogTestKey: "",
+  modelCatalogTestResults: {},
   modelSwitching: false,
   reasoningEffortSwitching: false,
   deletingModelKey: "",
   deleteConfirmModelKey: "",
   deletingGatewayProfileId: "",
   deleteConfirmGatewayProfileId: "",
+  draftEpoch: 0,
+  processOrder: 0,
+  toolActivityCards: /* @__PURE__ */ new Map(),
   assistantDrafts: /* @__PURE__ */ new Map(),
   transcriptPaging: {
     cursor: null,
@@ -285,6 +293,7 @@ var els = {
   sendButton: document.querySelector("#send-button"),
   permissionMode: document.querySelector("#permission-mode"),
   goalMode: document.querySelector("#goal-mode"),
+  highPerformanceMode: document.querySelector("#high-performance-mode"),
   goalConfirmPanel: document.querySelector("#goal-confirm-panel"),
   goalTextPanel: document.querySelector("#goal-text-panel"),
   goalStatusBar: document.querySelector("#goal-status-bar"),
@@ -422,6 +431,31 @@ var PREVIEW_WIDTH_DEFAULT = 360;
 var PREVIEW_WIDTH_MIN = 300;
 var PREVIEW_WIDTH_MAX = 640;
 var PREVIEW_WORKSPACE_MIN = 520;
+var HIGH_PERFORMANCE_MODE_STORAGE_PREFIX = "ant-code-dashboard-high-performance-mode:";
+var highPerformanceModes = /* @__PURE__ */ new Map();
+function readHighPerformanceMode(sessionId) {
+  const key = HIGH_PERFORMANCE_MODE_STORAGE_PREFIX + (sessionId ?? "draft");
+  const defaultMode = document.documentElement.classList.contains("taxamask-embed");
+  try {
+    const storage = sessionId ? window.localStorage : window.sessionStorage;
+    const saved = storage.getItem(key);
+    return saved == null ? defaultMode : saved === "true";
+  } catch {
+    return highPerformanceModes.get(key) ?? defaultMode;
+  }
+}
+function saveHighPerformanceMode(sessionId, enabled) {
+  const key = HIGH_PERFORMANCE_MODE_STORAGE_PREFIX + (sessionId ?? "draft");
+  highPerformanceModes.set(key, enabled);
+  try {
+    const storage = sessionId ? window.localStorage : window.sessionStorage;
+    storage.setItem(key, String(enabled));
+  } catch {
+  }
+}
+function saveDraftHighPerformanceMode(sessionId) {
+  saveHighPerformanceMode(sessionId, state.highPerformanceMode);
+}
 
 // src/dashboard/public/app-embed.ts
 function applyTaxaMaskEmbedMode(search = globalThis.location?.search ?? "") {
@@ -853,6 +887,7 @@ function collectModalBackground(modal) {
 function focusModalInitialTarget(modal, selector) {
   requestAnimationFrame(() => {
     if (!modal || state.modalContext?.modal !== modal) return;
+    if (modal.contains(document.activeElement)) return;
     const target = typeof selector === "string" ? modal.querySelector(selector) : modalFocusableElements(modal)[0];
     (target ?? modal).focus({ preventScroll: true });
   });
@@ -1300,7 +1335,7 @@ function sessionMeta(session, status = sessionStatusView(session)) {
 }
 function sessionStatusView(session) {
   const raw = String(session.status ?? "").toLowerCase();
-  if (session.running || raw === "running") {
+  if (session.running === true) {
     return { label: "运行中", tone: "running", detail: Number(session.queueLength ?? 0) > 0 ? "有排队" : "" };
   }
   if (session.backgroundVisible) {
@@ -1321,6 +1356,9 @@ function sessionStatusView(session) {
   }
   if (["failed", "error"].includes(raw) || raw.endsWith("_error") || raw.includes("失败")) {
     return { label: "失败", tone: "error", detail: "" };
+  }
+  if (["paused", "running"].includes(raw)) {
+    return { label: "已暂停", tone: "warning", detail: "无实时任务" };
   }
   if (["interrupted", "cancelled"].includes(raw) || raw.includes("中断")) {
     return { label: "已中断", tone: "warning", detail: "" };
@@ -1346,7 +1384,7 @@ function setSidebarCollapsed(collapsed) {
 }
 function sessionsNeedRefresh() {
   return state.sessions.some(
-    (session) => session.running || session.backgroundVisible || Number(session.queueLength) > 0 || String(session.status ?? "").toLowerCase() === "running"
+    (session) => session.running || session.backgroundVisible || Number(session.queueLength) > 0
   );
 }
 function scheduleSessionsRefresh(delayMs = 800) {
@@ -1419,6 +1457,7 @@ async function openSession(id, options = {}) {
     return;
   }
   state.currentSessionId = id;
+  state.highPerformanceMode = readHighPerformanceMode(id);
   applyGoalSnapshot(loadedSession.goal, { permissionMode: loadedSession.permission?.mode ?? "plan" });
   state.running = loadedSession.active === true && loadedSession.running === true;
   rememberCurrentSession(id);
@@ -1445,6 +1484,8 @@ async function openSession(id, options = {}) {
   updateSendButton();
   resetTurnChangeStats();
   state.previewPath = "";
+  state.followFiles = true;
+  state.fileCategory = "process";
   applySessionFiles(Array.isArray(loadedSession.files) ? loadedSession.files : [], { force: true });
   els.runStatus.textContent = loadedSession.status || "历史";
   setTranscriptPaging(loadedSession.transcriptPage);
@@ -1492,6 +1533,7 @@ async function deleteSession(sessionId) {
     renderSessions();
     return;
   }
+  saveHighPerformanceMode(sessionId, false);
   if (state.currentSessionId === sessionId) {
     newTask();
     rememberCurrentSession(null);
@@ -1544,6 +1586,8 @@ function newTask() {
   cancelScopedRequest("file");
   state.turnRequest = null;
   state.currentSessionId = null;
+  state.highPerformanceMode = document.documentElement.classList.contains("taxamask-embed");
+  saveHighPerformanceMode(null, state.highPerformanceMode);
   applyGoalSnapshot(null, { permissionMode: "plan" });
   state.running = false;
   rememberCurrentSession(null);
@@ -1554,6 +1598,8 @@ function newTask() {
   clearTranscript();
   state.files = [];
   state.previewPath = "";
+  state.followFiles = true;
+  state.fileCategory = "process";
   state.queue = [];
   state.queueCancelling.clear();
   state.backgroundCancelling.clear();
@@ -1838,7 +1884,8 @@ async function sendPrompt() {
   state.turnSubmitting = true;
   updateSendButton();
   els.runStatus.textContent = state.running ? "已排队" : "启动中";
-  const turnRequest = stableTurnRequest(prompt, attachments);
+  const quickMode = !state.highPerformanceMode && !state.goal.enabled;
+  const turnRequest = stableTurnRequest(prompt, attachments, quickMode);
   let result;
   try {
     result = await postJson("/api/turns", {
@@ -1848,6 +1895,7 @@ async function sendPrompt() {
       sessionId: submittedSessionId,
       clientId: submittedSessionId ? void 0 : dashboardClientId(),
       permissionMode: state.permissionMode,
+      quickMode,
       goalMode: state.goal.enabled === true,
       goalText: state.goal.enabled ? state.goal.text : void 0,
       clientPreviousPermissionMode: state.goal.enabled ? state.goal.previousPermissionMode : void 0
@@ -1894,6 +1942,7 @@ async function sendPrompt() {
   }
   updateSendButton();
   const previousSessionId = state.currentSessionId;
+  if (!previousSessionId && result.sessionId) saveDraftHighPerformanceMode(result.sessionId);
   state.currentSessionId = result.sessionId ?? null;
   rememberCurrentSession(result.sessionId ?? null);
   if (previousSessionId !== result.sessionId) {
@@ -1905,11 +1954,12 @@ async function sendPrompt() {
   }
   await loadSessions();
 }
-function stableTurnRequest(prompt, attachments) {
+function stableTurnRequest(prompt, attachments, quickMode) {
   const signature = JSON.stringify({
     prompt,
     sessionId: state.currentSessionId,
     permissionMode: state.permissionMode,
+    quickMode,
     attachments: attachments.map((item) => [item.id, item.name, item.mimeType, item.size, item.pageStart, item.pageEnd])
   });
   if (state.turnRequest?.signature === signature) {
@@ -2277,6 +2327,9 @@ function textLines(text) {
 }
 function renderCodeBlock(block, context = {}) {
   const text = textLines(block.text).join("\n");
+  if (block.language === "quote") {
+    return `<blockquote><p>${escapeHtml2(text).replace(/\n/g, "<br>")}</p></blockquote>`;
+  }
   if (context.lightweight) {
     const label = block.language ? `${block.language} 预览` : "代码预览";
     return renderPlainDraftBlock(text, label);
@@ -2756,49 +2809,138 @@ function pickExhibitFile(files, options = {}) {
   const pool = fresh.length > 0 ? fresh : options.force === true ? items : [];
   return pool.at(-1) ?? null;
 }
+function visibleActivityFiles(files, category) {
+  return files.filter((file) => category === "delivery" ? file.delivered === true : file.inProcess === true || file.inProcess === void 0 && ["created", "edited", "changed"].includes(String(file.source))).sort((a, b) => String(b.activityAt ?? "").localeCompare(String(a.activityAt ?? "")));
+}
+function renderFileToolbar() {
+  const toolbar = document.querySelector("#file-toolbar");
+  if (!toolbar) return;
+  const focusedId = toolbar.contains(document.activeElement) ? document.activeElement?.id : "";
+  toolbar.innerHTML = "";
+  for (const [category, label] of [["process", "过程动态"], ["delivery", "交付文件"]]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = `file-category-${category}`;
+    button.textContent = `${label} · ${visibleActivityFiles(state.files, category).length}`;
+    button.setAttribute("aria-pressed", String(state.fileCategory === category));
+    button.addEventListener("click", () => {
+      state.fileCategory = category;
+      cancelScopedRequest("file");
+      resetPreview(category === "process" ? "文件改写和图片动态会显示在这里" : "最终回复列出的交付文件会显示在这里");
+      renderFiles();
+      const first = visibleActivityFiles(state.files, category)[0];
+      if (first?.relativePath) void openFile2(first.relativePath, { automatic: true });
+    });
+    toolbar.append(button);
+  }
+  const follow = document.createElement("button");
+  follow.type = "button";
+  follow.id = "file-follow";
+  follow.textContent = state.followFiles ? "跟随中" : "跟随最新";
+  follow.setAttribute("aria-pressed", String(state.followFiles));
+  follow.addEventListener("click", () => {
+    state.followFiles = !state.followFiles;
+    renderFileToolbar();
+    const first = visibleActivityFiles(state.files, state.fileCategory)[0];
+    if (state.followFiles && first?.relativePath) void openFile2(first.relativePath, { automatic: true });
+  });
+  toolbar.append(follow);
+  if (focusedId) document.getElementById(focusedId)?.focus({ preventScroll: true });
+}
 function applySessionFiles(files, options = {}) {
-  const previousPaths = state.files.map((file) => file.relativePath);
+  const previous = new Map(state.files.map((file) => [file.relativePath, file.revision]));
   state.files = Array.isArray(files) ? files : [];
   renderFiles();
-  if (options.exhibit === false) {
+  if (options.exhibit === false || document.documentElement.classList.contains("taxamask-embed")) return;
+  const visible = visibleActivityFiles(state.files, state.fileCategory);
+  const next = visible.find((file) => !previous.has(file.relativePath) || previous.get(file.relativePath) !== file.revision) ?? (options.force || !state.previewPath ? visible[0] : null);
+  if (state.followFiles && next?.relativePath) {
+    void openFile2(next.relativePath, { automatic: true });
     return;
   }
-  const next = pickExhibitFile(state.files, {
-    previousPaths,
-    force: options.force === true || !state.previewPath
-  });
-  if (next?.relativePath && next.relativePath !== state.previewPath) {
-    void openFile2(next.relativePath);
-    return;
-  }
-  if (!state.previewPath) {
-    resetPreview();
-    return;
-  }
+  if (!state.previewPath) resetPreview(state.fileCategory === "delivery" ? "最终回复列出的交付文件会显示在这里" : "文件改写和图片动态会显示在这里");
   syncFileListSelection();
 }
 function renderFiles() {
+  if (document.documentElement.classList.contains("taxamask-embed")) {
+    renderEmbeddedFiles();
+    return;
+  }
+  renderFileToolbar();
   els.fileList.innerHTML = "";
-  if (state.files.length === 0) {
+  const files = visibleActivityFiles(state.files, state.fileCategory);
+  if (files.length === 0) {
     const empty = document.createElement("div");
     empty.className = "thread-meta";
-    empty.textContent = "暂无产物";
+    empty.textContent = state.fileCategory === "delivery" ? "暂无交付文件" : "暂无文件动态";
     els.fileList.append(empty);
     return;
   }
-  for (const file of state.files) {
+  const sourceLabels = { created: "已生成", edited: "已修改", changed: "已更新", viewed: "已查看图片", screenshot: "已截图" };
+  for (const file of files) {
     const item = document.createElement("button");
     item.type = "button";
     item.className = "file-item";
     item.dataset.file = file.relativePath ?? "";
+    item.title = file.relativePath ?? "";
     item.innerHTML = `
       <div class="file-name">${escapeHtml(file.name)}</div>
-      <div class="file-meta">${escapeHtml(file.kind)} · ${escapeHtml(file.source ?? "file")}</div>
+      <div class="file-meta">${escapeHtml(state.fileCategory === "delivery" ? "最终回复交付" : sourceLabels[String(file.source)] ?? "已更新")} · ${escapeHtml(file.kind)}</div>
     `;
     item.classList.toggle("active", Boolean(state.previewPath) && item.dataset.file === state.previewPath);
     item.addEventListener("click", () => openFile2(file.relativePath));
     els.fileList.append(item);
   }
+}
+function renderEmbeddedFiles() {
+  const delivered = visibleActivityFiles(state.files, "delivery").filter((file) => file.relativePath);
+  const process = visibleActivityFiles(state.files, "process").filter((file) => file.relativePath);
+  let panel = document.getElementById("embedded-files");
+  if (!delivered.length && !process.length) {
+    panel?.remove();
+    return;
+  }
+  const signature = JSON.stringify([delivered, process].map((files) => files.map((file) => [file.relativePath, file.name])));
+  if (panel?.dataset.files === signature) return;
+  const processOpen = panel?.querySelector("details")?.open ?? false;
+  if (!panel) {
+    panel = document.createElement("div");
+    panel.id = "embedded-files";
+    panel.addEventListener("click", handleLocalFileOpenClick);
+    els.transcript.append(panel);
+  }
+  panel.dataset.files = signature;
+  const english = new URLSearchParams(location.search).get("taxamask_lang") === "en";
+  panel.replaceChildren();
+  if (delivered.length) {
+    const heading = document.createElement("div");
+    heading.className = "embedded-files-heading";
+    heading.textContent = english ? "Deliverables" : "交付文件";
+    panel.append(heading, embeddedFileList(delivered));
+  }
+  if (process.length) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = english ? "Process files" : "过程文件";
+    details.open = processOpen;
+    details.append(summary, embeddedFileList(process));
+    panel.append(details);
+  }
+}
+function embeddedFileList(files) {
+  const list = document.createElement("ul");
+  for (const file of files) {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "file-link";
+    button.dataset.openLocal = file.relativePath;
+    button.title = file.relativePath;
+    button.textContent = file.name || file.relativePath;
+    item.append(button);
+    list.append(item);
+  }
+  return list;
 }
 function syncFileListSelection() {
   els.fileList.querySelectorAll(".file-item").forEach((item) => {
@@ -2809,14 +2951,18 @@ function syncFileListSelection() {
   });
 }
 function currentImageFiles2() {
-  return state.files.filter((file) => file.kind === "image").map((file) => ({
+  return visibleActivityFiles(state.files, state.fileCategory).filter((file) => file.kind === "image").map((file) => ({
     name: file.name,
     rawUrl: rawFileUrl2(file.relativePath),
     relativePath: file.relativePath
   }));
 }
-async function openFile2(filePath) {
+async function openFile2(filePath, options = {}) {
   if (!filePath) return;
+  if (!options.automatic) {
+    state.followFiles = false;
+    renderFileToolbar();
+  }
   state.previewPath = filePath;
   syncFileListSelection();
   const sessionId = state.currentSessionId;
@@ -2840,7 +2986,7 @@ async function openFile2(filePath) {
   if (file.kind === "image") {
     els.previewBody.innerHTML = `
       <button class="preview-image-button" type="button" aria-label="打开 ${escapeHtml(file.name)} 大图">
-        <img class="preview-image" alt="${escapeHtml(file.name)}" src="${file.rawUrl}" />
+        <img class="preview-image" alt="${escapeHtml(file.name)}" src="${escapeAttribute(`${file.rawUrl}&revision=${encodeURIComponent(String(state.files.find((item) => item.relativePath === filePath)?.revision ?? ""))}`)}" />
       </button>
     `;
     els.previewBody.querySelector(".preview-image-button")?.addEventListener("click", () => {
@@ -2859,7 +3005,7 @@ async function openFile2(filePath) {
           </div>
           ${localOpenButtonHtml(file.relativePath)}
         </header>
-        <iframe class="preview-frame" title="${escapeHtml(file.name)}" src="${file.rawUrl}"></iframe>
+        <iframe class="preview-frame" title="${escapeHtml(file.name)}" src="${escapeAttribute(`${file.rawUrl}&revision=${encodeURIComponent(String(state.files.find((item) => item.relativePath === filePath)?.revision ?? ""))}`)}"></iframe>
       </div>
     `;
   } else if (file.kind === "office-preview") {
@@ -3267,6 +3413,8 @@ function clearTranscript() {
   state.workflowExpanded = false;
   renderWorkflowStrip2();
   state.assistantDrafts.clear();
+  state.toolActivityCards?.clear();
+  state.draftEpoch = 0;
   state.transcriptPaging = {
     cursor: null,
     hasMore: false,
@@ -3723,8 +3871,12 @@ function renderLinkedText2(node, text) {
 
 // src/dashboard/public/app-ui1.ts
 async function init3() {
-  applyTaxaMaskEmbedMode();
+  if (applyTaxaMaskEmbedMode() && els.highPerformanceMode) {
+    document.querySelector(".composer-footer")?.append(els.highPerformanceMode);
+  }
   restorePreviewWidth3();
+  state.highPerformanceMode = readHighPerformanceMode(null);
+  renderGoalControls2();
   bindEvents3();
   observeRunStatus3();
   await bootstrapDashboard2();
@@ -3920,8 +4072,11 @@ function bindEvents3() {
   });
   els.attachButton.addEventListener("click", () => els.attachmentInput.click());
   els.attachmentInput.addEventListener("change", async () => {
-    await addAttachmentFiles(Array.from(els.attachmentInput.files ?? []));
-    els.attachmentInput.value = "";
+    try {
+      await addAttachmentFiles(Array.from(els.attachmentInput.files ?? []));
+    } finally {
+      els.attachmentInput.value = "";
+    }
   });
   els.promptInput.addEventListener("paste", async (event) => {
     const files = Array.from(event.clipboardData?.files ?? []).filter((file) => classifyComposerFile(file) === "image");
@@ -3939,6 +4094,11 @@ function bindEvents3() {
   });
   els.permissionMode.addEventListener("keydown", handlePermissionModeKeydown3);
   els.goalMode?.addEventListener("click", () => requestGoalMode3());
+  els.highPerformanceMode?.addEventListener("click", () => {
+    state.highPerformanceMode = !state.highPerformanceMode;
+    saveHighPerformanceMode(state.currentSessionId, state.highPerformanceMode);
+    renderGoalControls2();
+  });
   els.preview.addEventListener("click", handleLocalFileOpenClick);
   els.collapsePreview.addEventListener("click", () => {
     if (responsiveLayoutMode3() === "desktop") {
@@ -3984,6 +4144,13 @@ function bindEvents3() {
   els.settingsBack?.addEventListener("click", () => hideSettingsWorkspace());
   els.settingsRail?.addEventListener("click", handleSettingsRailClick3);
   els.settingsContent?.addEventListener("click", handleSettingsClick3);
+  els.settingsContent?.addEventListener("focusout", (event) => {
+    const input = eventTargetOf(event);
+    if (input instanceof HTMLInputElement && input.dataset.action === "save-model-context") {
+      void commitModelContextInput(input);
+    }
+  });
+  els.settingsContent?.addEventListener("keydown", handleModelContextKeydown);
   els.settingsContent?.addEventListener("input", handleSettingsFormChange3);
   els.settingsContent?.addEventListener("change", handleSettingsFormChange3);
   els.settingsContent?.addEventListener("submit", saveSettingsConfig3);
@@ -4040,9 +4207,12 @@ function bindEvents3() {
     }
   });
   window.addEventListener?.("offline", () => {
-    clearEventReconnectTimer3();
-    closeEventSource3();
-    setConnectionState2("offline");
+    if (state.currentSessionId && !state.eventSource) reconnectEventsManually3();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && state.currentSessionId && (!state.eventSource || Date.now() - state.lastEventAt > EVENT_STALE_AFTER_MS)) {
+      reconnectEventsManually3();
+    }
   });
   window.addEventListener?.("resize", () => {
     syncResponsiveNavigation();
@@ -4367,6 +4537,14 @@ function syncPromptPlaceholder() {
 }
 function renderGoalControls2() {
   const enabled = state.goal.enabled === true;
+  if (els.highPerformanceMode) {
+    els.highPerformanceMode.disabled = enabled;
+    const embedded = document.documentElement.classList.contains("taxamask-embed");
+    const english = new URLSearchParams(location.search).get("taxamask_lang") === "en";
+    if (embedded) els.highPerformanceMode.textContent = english ? "Quick mode" : "快速模式";
+    els.highPerformanceMode.setAttribute("aria-pressed", String(embedded ? !state.highPerformanceMode : state.highPerformanceMode));
+    els.highPerformanceMode.title = embedded ? enabled ? english ? "Available after Goal mode ends" : "退出 Goal 后可切换模式" : "" : enabled ? "退出 Goal 后可切换模式" : "允许调用子智能体";
+  }
   const readonlyLocked = state.sessionStatus?.readonlyLocked === true || state.trust?.readonlyLocked === true;
   if (els.goalMode) {
     els.goalMode.setAttribute("aria-pressed", String(enabled));
@@ -4581,9 +4759,7 @@ async function submitGoalAction3(action, extra = {}) {
     return;
   }
   adoptGoalRunResult3(result);
-  if (result.running === true) {
-    await loadSessions();
-  }
+  await loadSessions();
 }
 function adoptGoalRunResult3(result) {
   applyGoalSnapshot(result.goal ?? state.goal, { permissionMode: result.permission?.mode ?? state.permissionMode });
@@ -4594,18 +4770,19 @@ function adoptGoalRunResult3(result) {
   renderQueuePanel();
   const previousSessionId = state.currentSessionId;
   if (result.sessionId) {
+    if (!previousSessionId) saveDraftHighPerformanceMode(result.sessionId);
     state.currentSessionId = result.sessionId;
     rememberCurrentSession(result.sessionId);
     if (previousSessionId !== result.sessionId) {
       resetEventReplayState();
     }
     rememberEventCursor(result.eventCursor);
-    ensureEventsConnected(result.sessionId);
+    if (result.active !== false) ensureEventsConnected(result.sessionId);
   }
   if (result.running === true) {
     state.running = true;
-    els.runStatus.textContent = "运行中";
-    setLiveTitle("正在推进 Goal");
+    els.runStatus.textContent = result.interrupting === true ? "正在停止" : "运行中";
+    setLiveTitle(result.interrupting === true ? "正在停止任务" : "正在推进 Goal");
   }
   updateSendButton();
 }
@@ -4721,8 +4898,8 @@ function backgroundCancelKey4(groupId, taskId) {
   return group || task ? `${group || "-"}:${task || "-"}` : "";
 }
 function connectEvents4(sessionId) {
-  clearEventReconnectTimer3();
-  closeEventSource3();
+  clearEventReconnectTimer4();
+  closeEventSource4();
   state.eventSourceSessionId = sessionId;
   setConnectionState2(state.eventReconnectAttempt > 0 ? "reconnecting" : "connecting");
   const params = new URLSearchParams({ sessionId });
@@ -4771,10 +4948,6 @@ function connectEvents4(sessionId) {
     source.close();
     state.eventSource = null;
     clearEventStaleTimer4();
-    if (navigator.onLine === false) {
-      setConnectionState2("offline");
-      return;
-    }
     scheduleEventReconnect4(sessionId);
   });
 }
@@ -4785,16 +4958,16 @@ function ensureEventsConnected(sessionId) {
   connectEvents4(sessionId);
 }
 function disconnectEvents() {
-  clearEventReconnectTimer3();
+  clearEventReconnectTimer4();
   clearEventConnectTimer4();
   clearEventStaleTimer4();
-  closeEventSource3();
+  closeEventSource4();
   state.eventSourceSessionId = null;
   state.eventReconnectAttempt = 0;
   state.lastEventAt = 0;
   setConnectionState2("idle");
 }
-function closeEventSource3() {
+function closeEventSource4() {
   clearEventConnectTimer4();
   clearEventStaleTimer4();
   state.eventSource?.close();
@@ -4821,10 +4994,6 @@ function armEventConnectTimer4(source, sessionId) {
     source.close();
     state.eventSource = null;
     clearEventStaleTimer4();
-    if (navigator.onLine === false) {
-      setConnectionState2("offline");
-      return;
-    }
     setConnectionState2("stale");
     scheduleEventReconnect4(sessionId);
   }, EVENT_CONNECT_TIMEOUT_MS);
@@ -4838,29 +5007,25 @@ function armEventStaleTimer4(sessionId, delay) {
       return;
     }
     setConnectionState2("stale");
-    closeEventSource3();
+    closeEventSource4();
     scheduleEventReconnect4(sessionId);
   }, Math.max(1, Number(delay) || 1));
 }
 function scheduleEventReconnect4(sessionId) {
   if (!sessionId || state.currentSessionId !== sessionId) return;
-  clearEventReconnectTimer3();
-  state.eventReconnectAttempt += 1;
-  if (state.eventReconnectAttempt > EVENT_RECONNECT_MAX_ATTEMPTS) {
-    setConnectionState2("offline");
-    return;
-  }
+  clearEventReconnectTimer4();
+  state.eventReconnectAttempt = Math.min(EVENT_RECONNECT_MAX_ATTEMPTS, state.eventReconnectAttempt + 1);
   setConnectionState2("reconnecting");
   const delay = Math.min(15e3, 500 * 2 ** (state.eventReconnectAttempt - 1));
   state.eventReconnectTimer = setTimeout(() => {
     state.eventReconnectTimer = null;
-    if (state.currentSessionId === sessionId && navigator.onLine !== false) {
+    if (state.currentSessionId === sessionId) {
       connectEvents4(sessionId);
     }
   }, delay);
 }
 function reconnectEventsManually3() {
-  clearEventReconnectTimer3();
+  clearEventReconnectTimer4();
   state.eventReconnectAttempt = 0;
   if (!state.currentSessionId) {
     bootstrapDashboard2();
@@ -4868,7 +5033,7 @@ function reconnectEventsManually3() {
   }
   connectEvents4(state.currentSessionId);
 }
-function clearEventReconnectTimer3() {
+function clearEventReconnectTimer4() {
   if (state.eventReconnectTimer) {
     clearTimeout(state.eventReconnectTimer);
     state.eventReconnectTimer = null;
@@ -4894,8 +5059,8 @@ function setConnectionState2(next) {
     idle: "本地网关未连接",
     connecting: "本地网关连接中",
     connected: "本地网关已连接",
-    reconnecting: `本地网关重连 ${Math.max(1, state.eventReconnectAttempt)}/${EVENT_RECONNECT_MAX_ATTEMPTS}`,
-    offline: "本地网关离线",
+    reconnecting: state.eventReconnectAttempt >= EVENT_RECONNECT_MAX_ATTEMPTS ? "本地网关持续重连中" : `本地网关重连 ${Math.max(1, state.eventReconnectAttempt)}/${EVENT_RECONNECT_MAX_ATTEMPTS}`,
+    offline: "Dashboard 连接中断",
     unavailable: "本地网关未连接",
     error: "本地网关异常",
     stale: "本地网关连接过期"
@@ -4928,6 +5093,23 @@ function rememberEventCursor(value) {
   }
 }
 function handleDashboardEvent4(event) {
+  if (event.type === "session_sync") {
+    handleDashboardEvent4({ ...event, type: "run_state" });
+    const approvals = Array.isArray(event.approvals) ? event.approvals : [];
+    const approvalIds = new Set(approvals.map((approval) => approval.id));
+    state.approvalQueue = state.approvalQueue.filter((approval) => approvalIds.has(approval.id));
+    if (state.pendingApproval && !approvalIds.has(state.pendingApproval.id)) hideApproval({ approvalId: state.pendingApproval.id });
+    for (const approval of approvals) showApproval4(approval);
+    const questions = Array.isArray(event.questions) ? event.questions : [];
+    const question = questions.at(-1);
+    if (state.pendingQuestion && state.pendingQuestion.id !== question?.id) hideQuestion();
+    if (question && state.pendingQuestion?.id !== question.id) showQuestion4(question);
+    if (event.replayGap === true) {
+      showNotice2("连接已恢复并同步当前任务状态", "部分较早实时进展已过期，可重新打开会话查看已保存记录。");
+    }
+    updateLiveStatus4();
+    return;
+  }
   if (event.type === "session_disposed" || event.type === "error" && /会话不存在/.test(String(event.message ?? ""))) {
     state.running = false;
     state.queue = [];
@@ -5069,12 +5251,20 @@ function handleDashboardEvent4(event) {
     els.runStatus.textContent = state.queue.length > 0 ? `${state.queue.length} 条排队中` : state.running ? "运行中" : "空闲";
     return;
   }
+  if (event.type === "wakeup_attached") {
+    setLiveTitle("子任务结果将并入当前轮");
+    if (state.running) {
+      els.runStatus.textContent = "主控整合子任务结果";
+    }
+    updateSendButton();
+    return;
+  }
   if (event.type === "wakeup_queued") {
     state.queue = event.queue ?? state.queue;
     scheduleSessionsRefresh();
     clearBackgroundSubagentStatus4(event.groupId);
     renderQueuePanel();
-    els.runStatus.textContent = event.running ? "主控续跑已排队" : "主控接续中";
+    els.runStatus.textContent = "主控接续中";
     setLiveTitle("子智能体已唤醒主控");
     updateSendButton();
     return;
@@ -5233,11 +5423,12 @@ function handleDashboardEvent4(event) {
       return;
     }
     state.lastAssistantFinalSignature = finalSignature;
-    collapseAssistantDrafts4(event.text);
+    const { text, sourceAppendix } = splitAssistantSourceAppendix(event.text ?? "", event.sourceAppendix);
+    collapseAssistantDrafts4(event.text, sourceAppendix);
     collapseCompletedActivities4();
     resetLiveStatus({ keepBackgroundSubagents: true });
     clearPendingGuide();
-    appendMessage4("assistant", "Ant Code", event.text);
+    appendMessage4("assistant", "Ant Code", text);
     state.activeTurnId = "";
     els.runStatus.textContent = state.backgroundSubagents.size > 0 ? idleRunStatus4("收尾中") : "收尾中";
     updateSendButton();
@@ -5304,13 +5495,43 @@ function beginEventTurn4(event) {
   }
   state.activeTurnId = turnId;
 }
+function persistedToolStatus(message) {
+  const status = String(message.toolStatus ?? "").trim();
+  if (status === "failed" || status === "blocked" || status === "running" || status === "completed") return status;
+  const title = messageDisplayText2(message.content);
+  if (/未成功|失败/.test(title)) return "failed";
+  if (/被阻止/.test(title)) return "blocked";
+  if (title.startsWith("正在")) return "running";
+  return "completed";
+}
 function renderTranscriptMessages(messages, options = {}) {
   const nodes = [];
   const railEntries = [];
   const list = Array.isArray(messages) ? messages : [];
-  for (const message of list) {
+  for (let index = 0; index < list.length; index += 1) {
+    const message = list[index];
+    if (isPlainObject(message) && message.toolActivity === true) {
+      if (toolActivityCoveredByProcess(list, index)) {
+        continue;
+      }
+      const node2 = createActivityCardNode({
+        title: messageDisplayText2(message.content),
+        detail: String(message.toolDetail ?? ""),
+        toolStatus: persistedToolStatus(message),
+        collapsed: true
+      });
+      node2.setAttribute("aria-live", "off");
+      nodes.push(node2);
+      continue;
+    }
     if (isThinkingProcessMessage(message)) {
-      const node2 = createThinkingProcessNode(message);
+      const next = list[index + 1];
+      const sourceAppendix2 = isPlainObject(next) && next.role === "assistant" ? splitAssistantSourceAppendix(messageDisplayText2(next.content), next.sourceAppendix).sourceAppendix : "";
+      const node2 = createThinkingProcessNode(message, {
+        precedingTools: precedingToolActivities(list, index),
+        finalText: followingAssistantText(list, index),
+        sourceAppendix: sourceAppendix2
+      });
       node2.setAttribute("aria-live", "off");
       nodes.push(node2);
       continue;
@@ -5326,7 +5547,10 @@ function renderTranscriptMessages(messages, options = {}) {
       continue;
     }
     const attachments = role === "user" ? transcriptMessageAttachments(message) : [];
-    const text = role === "assistant" ? messageDisplayText2(message.content) : userTranscriptDisplayText(message.content, attachments);
+    const { text, sourceAppendix } = role === "assistant" ? splitAssistantSourceAppendix(messageDisplayText2(message.content), message.sourceAppendix) : { text: userTranscriptDisplayText(message.content, attachments), sourceAppendix: "" };
+    if (sourceAppendix && !isThinkingProcessMessage(list[index - 1])) {
+      nodes.push(createThinkingProcessNode(null, { sourceAppendix }));
+    }
     const node = createMessageNode4(role, role === "assistant" ? "Ant Code" : "你", text, attachments);
     node.setAttribute("aria-live", "off");
     if (role === "user") node.dataset.promptTurn = "true";
@@ -5349,6 +5573,30 @@ function renderTranscriptMessages(messages, options = {}) {
   trimTranscriptWindow4({ direction: "append", preserveAnchor: !state.transcriptFollowing });
   adoptPromptRailEntries(railEntries);
   return nodes;
+}
+var legacySourceBlock = (number) => String.raw`(?:［${number}］|\[${number}\])[ \t]*(?:网页正文|搜索摘要|信源原文|摘要|连接器返回)(?: · [^\n]+)?\n[ \t]*\n\x60{3}quote[ \t]*\n(?:(?!\x60{3})[^\n]*\n)+\x60{3}[ \t]*`;
+var legacySourceAppendix = new RegExp(
+  String.raw`(?:^|\n[ \t]*\n)((?:引用来自搜索摘要，正文待核实。\n[ \t]*\n)?${legacySourceBlock(1)}(?:\n[ \t]*\n${legacySourceBlock(2)})?)$`
+);
+function splitAssistantSourceAppendix(text, appendix) {
+  const normalized = text.replace(/\r\n?/g, "\n").trimEnd();
+  if (typeof appendix === "string" && appendix.trim()) {
+    const sourceAppendix = appendix.replace(/\r\n?/g, "\n").trimEnd();
+    if (normalized === sourceAppendix) return { text: "", sourceAppendix };
+    const suffix = `
+
+${sourceAppendix}`;
+    if (normalized.endsWith(suffix)) return { text: normalized.slice(0, -suffix.length), sourceAppendix };
+  }
+  const match = legacySourceAppendix.exec(normalized);
+  if (match) {
+    const sourceBlocks = parseMarkdownBlocks(match[1]);
+    const finalBlocks = parseMarkdownBlocks(normalized).slice(-sourceBlocks.length);
+    if (JSON.stringify(finalBlocks) === JSON.stringify(sourceBlocks)) {
+      return { text: normalized.slice(0, match.index), sourceAppendix: match[1] };
+    }
+  }
+  return { text, sourceAppendix: "" };
 }
 function renderSessionFailure(failure2) {
   if (!isPlainObject(failure2) || failure2.kind !== "gateway") {
@@ -5620,7 +5868,7 @@ function resolveAttachedFilePath(item) {
 }
 function appendTranscriptNode4(node, options = {}) {
   hideEmptyState2();
-  els.transcript.append(node);
+  els.transcript.insertBefore(node, document.getElementById("embedded-files"));
   if (!options.deferTrim) {
     trimTranscriptWindow4({ direction: "append", preserveAnchor: !state.transcriptFollowing });
   }
@@ -5643,7 +5891,7 @@ function trimTranscriptWindow4(options = {}) {
   return toRemove.length;
 }
 function isProtectedTranscriptNode4(node) {
-  return node === els.emptyState || node === state.transcriptHistoryNode || node === state.workflowNode || node === state.transcriptWindow.olderNode || node === state.transcriptWindow.newerNode || node.classList.contains("draft-message") || node instanceof HTMLElement && node.dataset.promptTurn === "true";
+  return node === els.emptyState || node.id === "embedded-files" || node === state.transcriptHistoryNode || node === state.workflowNode || node === state.transcriptWindow.olderNode || node === state.transcriptWindow.newerNode || node.classList.contains("draft-message") || node instanceof HTMLElement && node.dataset.promptTurn === "true";
 }
 
 // src/model-gateway/vision-capabilities.ts
@@ -5712,7 +5960,7 @@ var DEFAULT_MODEL_OPTIONS = Object.freeze([
 ]);
 
 // src/model-gateway/reasoning-capabilities.ts
-var PROBE_EFFORT_IDS = Object.freeze(["none", "off", "low", "medium", "high", "xhigh", "max", "ultra"]);
+var PROBE_EFFORT_IDS = Object.freeze(["none", "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
 var LEGACY_GPT56_ULTRA_PRESET_IDS = Object.freeze(["low", "medium", "high", "xhigh", "max", "ultra"]);
 var EFFORT_PATHS = Object.freeze([
   ["reasoningEfforts"],
@@ -5761,33 +6009,37 @@ var KNOWN_PRESETS = Object.freeze([
     id: "deepseek.v4-pro",
     modelIds: Object.freeze(["deepseek-v4-pro"]),
     protocols: Object.freeze(["openai-chat"]),
-    efforts: Object.freeze(["off", "high", "max"]),
+    efforts: Object.freeze(["low", "medium", "high", "xhigh"]),
     defaultEffort: "high"
   }),
   Object.freeze({
     id: "gpt-5.6.sol",
     modelIds: Object.freeze(["gpt-5.6-sol"]),
     protocols: Object.freeze(["openai-chat", "openai-responses"]),
-    efforts: Object.freeze(["none", "low", "medium", "high", "xhigh", "max"]),
-    defaultEffort: null
+    efforts: Object.freeze(["low", "medium", "high", "xhigh"]),
+    defaultEffort: "high"
   }),
   Object.freeze({
     id: "gpt-5.6.terra",
     modelIds: Object.freeze(["gpt-5.6-terra"]),
     protocols: Object.freeze(["openai-chat", "openai-responses"]),
-    efforts: Object.freeze(["none", "low", "medium", "high", "xhigh", "max"]),
-    defaultEffort: null
+    efforts: Object.freeze(["low", "medium", "high", "xhigh"]),
+    defaultEffort: "high"
   }),
   Object.freeze({
     id: "gpt-5.6.luna",
     modelIds: Object.freeze(["gpt-5.6-luna"]),
     protocols: Object.freeze(["openai-chat", "openai-responses"]),
-    efforts: Object.freeze(["none", "low", "medium", "high", "xhigh", "max"]),
-    defaultEffort: null
+    efforts: Object.freeze(["low", "medium", "high", "xhigh"]),
+    defaultEffort: "high"
   })
 ]);
 var STANDARD_THINKING_EFFORTS = Object.freeze(["low", "medium", "high", "xhigh"]);
-var MAX_FAMILY_EFFORTS = Object.freeze(["low", "medium", "high", "xhigh", "max"]);
+var AUTOMATIC_MAX_GUESSES = Object.freeze([
+  Object.freeze(["low", "medium", "high", "xhigh", "max"]),
+  Object.freeze(["off", "high", "max"]),
+  Object.freeze(["none", "low", "medium", "high", "xhigh", "max"])
+]);
 function preferPrefixedCatalog(models) {
   const coveredBare = /* @__PURE__ */ new Set();
   for (const model of models) {
@@ -5803,6 +6055,17 @@ function preferPrefixedCatalog(models) {
 }
 
 // src/dashboard/public/model-groups.ts
+function visibleAgentModelCandidates(catalogModels, registeredModels) {
+  const visibleIds = new Set(preferPrefixedCatalog([...catalogModels, ...registeredModels]).map((model) => model.id));
+  const catalog = catalogModels.filter((model) => visibleIds.has(model.id));
+  const registered = registeredModels.filter((model) => visibleIds.has(model.id));
+  const catalogIds = new Set(catalog.map((model) => model.id));
+  return {
+    catalog,
+    registered,
+    registeredOnly: registered.filter((model) => !catalogIds.has(model.id))
+  };
+}
 function modelPickerLabel(model, models) {
   const remark = model.label && model.label !== model.id ? model.label : "";
   const label = remark ? `${model.id} (${remark})` : model.id;
@@ -5895,34 +6158,64 @@ function resetTranscriptWindow2() {
 }
 function appendAssistantDraft4(event) {
   const wasAtBottom = isTranscriptNearBottom2();
-  hideEmptyState2();
-  const turnKey = typeof event.turnId === "string" && event.turnId ? event.turnId : state.activeTurnId || "turn";
-  const roundKey = `${turnKey}:${Number.isFinite(event.round) ? String(event.round) : "current"}`;
-  let draft = state.assistantDrafts.get(roundKey);
-  if (!draft) {
-    const node = document.createElement("article");
-    node.className = "message assistant draft-message";
-    node.setAttribute("aria-live", "off");
-    const label = Number.isFinite(event.round) ? `思考 · 第 ${event.round} 轮` : "思考";
-    node.innerHTML = `
-      <div class="message-label">${escapeHtml(label)}</div>
-      <div class="message-body draft-plain-text"></div>
-    `;
-    draft = {
-      round: Number.isFinite(event.round) ? event.round : null,
-      text: "",
-      node,
-      body: node.querySelector(".message-body"),
-      renderFrame: null,
-      renderedLength: 0
-    };
-    state.assistantDrafts.set(roundKey, draft);
-    appendTranscriptNode4(node);
-  }
+  const draft = ensureRoundDraft(event.round);
   draft.text += String(event.text ?? "");
   scheduleDraftRender5(draft);
   scrollTranscript({ onlyIfNearBottom: true, wasAtBottom });
   setLiveTitle("正在生成回复");
+}
+function upsertToolActivityCard(activity) {
+  if (activity.toolDraft !== true) return;
+  const id = String(activity.toolUseId ?? activity.coalesceKey ?? "").trim();
+  if (!id) return;
+  const status = activity.toolDraftStatus === "completed" || activity.toolDraftStatus === "failed" || activity.toolDraftStatus === "blocked" ? activity.toolDraftStatus : "running";
+  const title = status === "failed" ? recoverableToolFailureTitle(activity) : String(activity.title ?? "").trim();
+  const detail = String(activity.detail ?? "");
+  if (!state.toolActivityCards) state.toolActivityCards = /* @__PURE__ */ new Map();
+  let card = state.toolActivityCards.get(id);
+  if (!card) {
+    state.draftEpoch = Number(state.draftEpoch ?? 0) + 1;
+    const node = createActivityCardNode({ title, detail, toolStatus: status, collapsed: true });
+    card = { node, order: nextProcessOrder() };
+    state.toolActivityCards.set(id, card);
+    hideEmptyState2();
+    appendTranscriptNode4(node);
+  } else {
+    updateActivityCardNode(card.node, { title, detail, toolStatus: status, collapsed: true });
+  }
+  scrollTranscript({ onlyIfNearBottom: true });
+}
+function nextProcessOrder() {
+  state.processOrder = Number(state.processOrder ?? 0) + 1;
+  return state.processOrder;
+}
+function ensureRoundDraft(round) {
+  hideEmptyState2();
+  const roundNumber = typeof round === "number" && Number.isFinite(round) ? round : null;
+  const turnKey = state.activeTurnId || "turn";
+  const roundKey = `${turnKey}:${roundNumber ?? "current"}:${Number(state.draftEpoch ?? 0)}`;
+  const existing = state.assistantDrafts.get(roundKey);
+  if (existing) return existing;
+  const node = document.createElement("article");
+  node.className = "message assistant draft-message";
+  node.setAttribute("aria-live", "off");
+  const label = roundNumber != null ? `思考 · 第 ${roundNumber} 轮` : "思考";
+  node.innerHTML = `
+    <div class="message-label">${escapeHtml(label)}</div>
+    <div class="message-body draft-plain-text"></div>
+  `;
+  const draft = {
+    kind: "text",
+    round: roundNumber,
+    order: nextProcessOrder(),
+    text: "",
+    node,
+    body: node.querySelector(".message-body"),
+    renderedLength: 0
+  };
+  state.assistantDrafts.set(roundKey, draft);
+  appendTranscriptNode4(node);
+  return draft;
 }
 function scheduleDraftRender5(draft) {
   scheduleAnimationFrameOnce2(draft, "renderFrame", () => renderAssistantDraft5(draft));
@@ -5936,23 +6229,55 @@ function renderAssistantDraft5(draft, options = {}) {
   draft.renderedLength = appendPlainDraftDelta3(draft.body, draft.text, draft.renderedLength);
   scrollTranscript({ onlyIfNearBottom: true, wasAtBottom });
 }
-function appendActivity(activity) {
-  const wasAtBottom = isTranscriptNearBottom2();
+function toolBarTone(status) {
+  const value = String(status ?? "").trim();
+  if (value === "failed") return "tool-failed";
+  if (value === "blocked") return "tool-blocked";
+  if (value === "running") return "tool-running";
+  return "tool-ok";
+}
+function toolBarMark(status) {
+  const tone = toolBarTone(status);
+  if (tone === "tool-failed") return "×";
+  if (tone === "tool-blocked") return "!";
+  if (tone === "tool-running") return "•";
+  return "✓";
+}
+function createActivityCardNode(activity) {
   const node = document.createElement("div");
-  node.className = `activity-card ${activity.severity ?? "info"}${activity.collapsed ? "" : " open"}`;
+  const open = activity.collapsed ? "" : " open";
+  node.className = activity.toolStatus ? `activity-card tool-bar ${toolBarTone(activity.toolStatus)}${open}` : `activity-card ${activity.severity ?? "info"}${open}`;
+  const mark = activity.toolStatus ? `<span class="tool-mark" aria-hidden="true">${toolBarMark(activity.toolStatus)}</span>` : `<span class="status-dot"></span>`;
   node.innerHTML = `
     <button class="activity-head" type="button" aria-expanded="${activity.collapsed ? "false" : "true"}">
-      <span class="status-dot"></span>
-      <div class="activity-title">${escapeHtml(activity.title)}</div>
+      ${mark}
+      <div class="activity-title">${escapeHtml(activity.title ?? "")}</div>
       <span class="chevron">⌄</span>
     </button>
     <div class="activity-detail">${escapeHtml(activity.detail ?? "")}</div>
   `;
   const toggle = node.querySelector(".activity-head");
-  toggle.addEventListener("click", () => {
+  toggle?.addEventListener("click", () => {
     node.classList.toggle("open");
     toggle.setAttribute("aria-expanded", String(node.classList.contains("open")));
   });
+  return node;
+}
+function updateActivityCardNode(node, activity) {
+  const open = activity.collapsed ? "" : " open";
+  node.className = activity.toolStatus ? `activity-card tool-bar ${toolBarTone(activity.toolStatus)}${open}` : `activity-card ${activity.severity ?? "info"}${open}`;
+  const title = node.querySelector(".activity-title");
+  const detail = node.querySelector(".activity-detail");
+  const toggle = node.querySelector(".activity-head");
+  const mark = node.querySelector(".tool-mark");
+  if (title) title.textContent = activity.title ?? "";
+  if (detail) detail.textContent = activity.detail ?? "";
+  if (mark && activity.toolStatus) mark.textContent = toolBarMark(activity.toolStatus);
+  toggle?.setAttribute("aria-expanded", activity.collapsed ? "false" : "true");
+}
+function appendActivity(activity) {
+  const wasAtBottom = isTranscriptNearBottom2();
+  const node = createActivityCardNode(activity);
   appendTranscriptNode4(node);
   scrollTranscript({ onlyIfNearBottom: true, wasAtBottom });
   if (activity.severity === "danger" || activity.severity === "warning") announceStatus(activity.title);
@@ -6004,11 +6329,17 @@ function recoverableToolFailureTitle(activity) {
   return title.includes("本轮继续") ? title : `${title}，本轮继续`;
 }
 function handleActivity4(activity) {
+  if (activity.toolDraft === true) {
+    upsertToolActivityCard(activity);
+  }
   if (activity.status === "running" || activity.status === "waiting") {
     updateLiveActivity5(activity);
     return;
   }
   removeLiveActivity5(activity);
+  if (activity.toolDraft === true && activity.rawType === "tool_finish") {
+    return;
+  }
   if (isRecoverableToolFailure(activity)) {
     appendActivity({
       ...activity,
@@ -6855,6 +7186,7 @@ function modelSettingsHtml6() {
           <button class="settings-primary-action" type="button" data-action="refresh-source" data-profile-id="${escapeAttribute(inspectedProfile?.id || "")}"${!inspectedProfile || state.settingsRefreshing || state.running ? " disabled" : ""}>刷新目录</button>
         </div>
       </div>
+      <p class="settings-source-note">每一行可以改这个模型的上下文上限。留空则不单独限制，压缩仍按本地预算，默认 20 万。任务进行中也可以保存，当前这轮仍用原来的上限，下一轮再生效。刷新目录会保留已经保存的数字。</p>
       <div class="settings-model-list">
         ${models.map((model) => settingsModelHtml6(model, inspectedProfile, models.length)).join("") || `<div class="settings-empty">该来源还没有模型。添加来源时会一次读入目录。</div>`}
       </div>
@@ -7127,9 +7459,16 @@ function scopedDefaultModelLabel6(selection) {
 function settingsModelHtml6(model, profile, modelCount) {
   const tags = modelCapabilityLabels6(model);
   const efforts = normalizeReasoningEfforts6(model.reasoningEfforts);
-  const context = Number.isFinite(model.contextTokens) ? `${formatTokenCount6(model.contextTokens)} 上下文` : "";
+  const contextValue = Number.isInteger(model.contextTokens) && Number(model.contextTokens) > 0 ? String(model.contextTokens) : "";
+  const contextLocked = profile?.editable === false || state.settingsRefreshing || state.settingsSaving;
+  const contextScope = profile?.saveTarget === "global" || profile?.saveTarget === "project" ? profile.saveTarget : "";
+  const contextTitle = profile && profile.editable === false ? gatewayProfileReadonlyLabel6(profile) : state.running ? "正整数。离开输入框或按回车保存。当前这轮仍用原来的上限，下一轮再生效。" : "正整数。离开输入框或按回车保存。留空则不单独限制这个模型。";
   const scopedDefault = state.modelDefaultSelections[state.modelDefaultScope];
   const isScopedDefault = scopedDefault?.provider === (profile?.id || "") && scopedDefault?.model === model.id;
+  const testKey = providerModelKey6(profile?.id || "", model.id);
+  const testResult = state.modelCatalogTestResults[testKey];
+  const testing = state.modelCatalogTestKey === testKey;
+  const testBusy = Boolean(state.modelCatalogTestKey);
   return `
     <div class="settings-model-row${isScopedDefault ? " scope-default" : ""}">
       <div class="settings-row-main">
@@ -7140,11 +7479,16 @@ function settingsModelHtml6(model, profile, modelCount) {
         <span>${escapeHtml(model.id)}</span>
         <div class="settings-model-tags">
           ${tags.map((tag) => `<span>${escapeHtml(tag)}</span>`).join("")}
-          ${context ? `<span>${escapeHtml(context)}</span>` : ""}
           ${efforts.length > 0 ? `<span>思考 ${escapeHtml(efforts.map((effort) => effort.label).join(" / "))}</span>` : ""}
         </div>
+        <label class="settings-model-context">
+          <span>上下文</span>
+          <input name="contextTokens" inputmode="numeric" pattern="[0-9]*" data-action="save-model-context" data-model-id="${escapeAttribute(model.id)}" data-profile-id="${escapeAttribute(profile?.id || "")}" data-save-target="${escapeAttribute(contextScope)}" data-saved-value="${escapeAttribute(contextValue)}" value="${escapeAttribute(contextValue)}" placeholder="例如 400000" aria-label="${escapeAttribute(`${model.label || model.id} 的上下文窗口`)}" title="${escapeAttribute(contextTitle)}"${contextLocked ? " disabled" : ""} />
+        </label>
+        ${testResult?.message ? `<small class="settings-model-test ${escapeAttribute(testResult.tone)}">${escapeHtml(testResult.message)}</small>` : ""}
       </div>
       <div class="settings-row-actions">
+        <button type="button" data-action="test-model" data-model-id="${escapeAttribute(model.id)}" data-profile-id="${escapeAttribute(profile?.id || "")}" title="发送一张程序内小图，并探测这条路线接受的思考档位。确认的能力将保存到模型配置，未确认的能力保持原配置。可能产生少量用量。" ${testBusy || state.settingsRefreshing || state.running ? "disabled" : ""}>${testing ? "测试中" : "测试"}</button>
         <button type="button" data-action="use-model" data-model-id="${escapeAttribute(model.id)}" data-profile-id="${escapeAttribute(profile?.id || "")}" ${isScopedDefault || state.settingsRefreshing || state.running || state.modelSwitching ? "disabled" : ""}>${isScopedDefault ? "已设为默认" : "设为默认"}</button>
       </div>
     </div>
@@ -7384,6 +7728,37 @@ async function saveSettingsConfig3(event) {
     announceStatus(state.settingsFeedback.message);
   }
 }
+async function testCatalogModel(modelId, providerId) {
+  const key = providerModelKey6(providerId || "", modelId || "");
+  if (!modelId || !providerId || state.modelCatalogTestKey) return;
+  state.modelCatalogTestKey = key;
+  state.modelCatalogTestResults = {
+    ...state.modelCatalogTestResults,
+    [key]: { tone: "", message: "正在测试视觉和思考档位…" }
+  };
+  renderSettingsView3();
+  try {
+    const result = await postJson("/api/model-catalog/test", {
+      providerId,
+      profileId: providerId,
+      modelId
+    }, { timeoutMs: 4e4 });
+    if (!result.ok) throw new Error(result.error || "模型测试失败");
+    await refreshSettingsConfiguration5();
+    state.modelCatalogTestResults = {
+      ...state.modelCatalogTestResults,
+      [key]: { tone: "success", message: String(result.summary || "测试完成") }
+    };
+  } catch (error) {
+    state.modelCatalogTestResults = {
+      ...state.modelCatalogTestResults,
+      [key]: { tone: "error", message: errorMessageOf(error) || "模型测试失败" }
+    };
+  } finally {
+    if (state.modelCatalogTestKey === key) state.modelCatalogTestKey = "";
+    renderSettingsView3();
+  }
+}
 async function handleSettingsClick3(event) {
   const scheduleButton = eventTargetOf(event).closest("button[data-schedule-action]");
   if (scheduleButton instanceof HTMLButtonElement && state.settingsSection === "schedules") {
@@ -7440,6 +7815,8 @@ async function handleSettingsClick3(event) {
     showModelConfigPanel5(action.dataset.modelId, action.dataset.profileId, "edit-model");
   } else if (action.dataset.action === "edit-gateway-profile") {
     showModelConfigPanel5("", action.dataset.profileId, "edit-profile");
+  } else if (action.dataset.action === "test-model") {
+    await testCatalogModel(action.dataset.modelId, action.dataset.profileId);
   } else if (action.dataset.action === "use-model") {
     await saveDefaultModelSelection6(
       action.dataset.modelId,
@@ -7499,6 +7876,7 @@ function renderModelConfigPanel5() {
   const editing = state.editingModelId ? editingProfile?.models?.find((model) => model.id === state.editingModelId) ?? currentModelInfo5(state.editingModelId) : null;
   const addingSource = state.modelConfigIntent === "add-source";
   const editingChannel = state.modelConfigIntent === "edit-profile";
+  const savedRouteName = editingChannel && editingProfile ? providerRouteLabel(editingProfile) : "";
   const channelForm = addingSource || editingChannel;
   const addingModel = state.modelConfigIntent === "add-model";
   const current = editing ?? { id: "" };
@@ -7592,8 +7970,8 @@ function renderModelConfigPanel5() {
       <div class="model-config-grid">
         ${channelForm ? `<label>
           <span>路线名</span>
-          <input name="routeName" required maxlength="64" spellcheck="false" placeholder="例如 work、personal" />
-          <small class="gateway-url-hint">同一地址的不同密钥请用不同路线名，例如 work、personal。聊天里按这个名字切换。</small>
+          <input name="routeName" required maxlength="64" spellcheck="false" value="${escapeAttribute(savedRouteName)}" placeholder="例如 work、personal" />
+          <small class="gateway-url-hint">${editingChannel ? "已保存的路线名会显示在这里。改名只改聊天里看到的名字，不会新建路线。" : "同一地址的不同密钥请用不同路线名，例如 work、personal。聊天里按这个名字切换。"}</small>
         </label>` : ""}
         <label>
           <span>网关 URL</span>
@@ -8093,12 +8471,15 @@ function renderAgentModelPickers6(form) {
   if (!form) return;
   initializeAgentModelPickerSnapshot6(form);
   const snapshot = modelConfigAgentModelsSnapshot6(form);
-  const catalogModels = uniqueAgentModelCandidates7(currentGatewayCatalogModels7(form));
+  const rawCatalogModels = uniqueAgentModelCandidates7(currentGatewayCatalogModels7(form));
+  const rawRegisteredModels = form.dataset.agentModelsEndpointChanged === "true" ? [] : uniqueAgentModelCandidates7(modelConfigGatewayProfile7()?.models ?? []);
+  const visibleModels = visibleAgentModelCandidates(rawCatalogModels, rawRegisteredModels);
+  const catalogModels = visibleModels.catalog;
   const catalogIds = new Set(catalogModels.map((model) => model.id));
-  const registeredModels = form.dataset.agentModelsEndpointChanged === "true" ? [] : uniqueAgentModelCandidates7(modelConfigGatewayProfile7()?.models ?? []);
-  const registeredOnly = registeredModels.filter((model) => !catalogIds.has(model.id));
+  const registeredModels = visibleModels.registered;
+  const registeredOnly = visibleModels.registeredOnly;
   const registeredIds = new Set(registeredModels.map((model) => model.id));
-  const catalogAvailable = catalogModels.length > 0;
+  const catalogAvailable = rawCatalogModels.length > 0;
   for (const pickerElement of form.querySelectorAll("[data-agent-model-picker]")) {
     const picker = (
       /** @type {HTMLElement} */
@@ -8839,6 +9220,82 @@ function manualAgentModelIds7(form) {
 }
 
 // src/dashboard/public/app-ui7.ts
+function handleModelContextKeydown(event) {
+  const input = eventTargetOf(event);
+  if (!(input instanceof HTMLInputElement) || input.dataset.action !== "save-model-context" || event.key !== "Enter") return;
+  event.preventDefault();
+  input.blur();
+}
+async function commitModelContextInput(input) {
+  if (input.dataset.action !== "save-model-context" || input.dataset.saving === "true") return;
+  const nextValue = input.value.trim();
+  const savedValue = String(input.dataset.savedValue ?? "");
+  if (nextValue === savedValue.trim()) return;
+  if (nextValue && !/^[0-9]+$/.test(nextValue)) {
+    state.settingsFeedback = { tone: "error", message: "上下文请填写正整数，例如 400000" };
+    renderSettingsFeedbackInPlace6();
+    return;
+  }
+  const profileId = input.dataset.profileId || "";
+  const modelId = input.dataset.modelId || "";
+  const scope = input.dataset.saveTarget === "global" || input.dataset.saveTarget === "project" ? input.dataset.saveTarget : configScope6(state.modelDefaultScope, "project");
+  input.dataset.saving = "true";
+  input.disabled = true;
+  try {
+    const result = await postJson("/api/model-context", {
+      providerId: profileId,
+      profileId,
+      modelId,
+      contextTokens: nextValue,
+      saveTarget: scope,
+      sessionId: state.currentSessionId || void 0,
+      ...configMutationMetadata6(scope)
+    });
+    if (!result.ok) {
+      updateConfigRevisions({ ...result, scope });
+      throw Object.assign(new Error(isConfigRevisionConflict8(result) ? configRevisionConflictMessage8() : result.error ?? "保存上下文失败"), {
+        configConflict: isConfigRevisionConflict8(result)
+      });
+    }
+    const savedScope = configScope6(result.scope ?? scope, scope);
+    updateConfigRevisions({ ...result, scope: savedScope });
+    if (Array.isArray(result.models)) state.models = normalizeModels(result.models);
+    if (Array.isArray(result.gatewayProfiles)) state.gatewayProfiles = normalizeGatewayProfiles(result.gatewayProfiles);
+    else rememberModelContext(profileId, modelId, positiveContextTokens(result.contextTokens));
+    const savedTokens = positiveContextTokens(result.contextTokens);
+    const appliesNextTurn = result.contextApplies === "next-turn";
+    const savedLabel = savedTokens ? `已保存 ${modelId} 的上下文上限 ${savedTokens}` : `已取消 ${modelId} 的单独上下文上限`;
+    state.settingsFeedback = {
+      tone: "success",
+      message: appliesNextTurn ? `${savedLabel}，当前这轮不变，下一轮生效` : savedLabel
+    };
+    updateSessionStatus(result.sessionStatus);
+    renderSettingsView3();
+  } catch (error) {
+    if (isPlainObject(error) && error.configConflict) await refreshConfigRevisionsAfterConflict8();
+    if (input.isConnected) {
+      input.value = savedValue;
+      input.disabled = state.settingsRefreshing || state.settingsSaving;
+    }
+    state.settingsFeedback = { tone: "error", message: error instanceof Error ? error.message : "保存上下文失败" };
+    renderSettingsFeedbackInPlace6();
+  } finally {
+    delete input.dataset.saving;
+  }
+}
+function rememberModelContext(profileId, modelId, tokens) {
+  for (const profile of state.gatewayProfiles ?? []) {
+    if (profile.id !== profileId) continue;
+    for (const model of profile.models ?? []) {
+      if (model.id === modelId) model.contextTokens = tokens;
+    }
+  }
+  for (const model of state.models ?? []) {
+    const source = modelSourceOf(model);
+    const sourceId = typeof source === "string" ? source : source?.profileId || source?.id || "";
+    if (model.id === modelId && (!sourceId || sourceId === profileId)) model.contextTokens = tokens;
+  }
+}
 async function importModelSource(input) {
   const scope = input.saveTarget === "project" ? "project" : "global";
   state.settingsRefreshing = true;
@@ -9406,6 +9863,11 @@ function normalizeConfigSource8(value) {
     label: String(record.label ?? record.type ?? "default")
   };
 }
+function positiveContextTokens(value) {
+  if (value === void 0 || value === null || value === "") return null;
+  const tokens = Number(value);
+  return Number.isInteger(tokens) && tokens > 0 ? tokens : null;
+}
 function normalizeModels(models) {
   return Array.isArray(models) ? models.map((modelValue) => {
     const model = isPlainObject(modelValue) ? modelValue : {};
@@ -9418,7 +9880,7 @@ function normalizeModels(models) {
       description: String(model.description ?? ""),
       thinking: model.thinking === true,
       modalities: Array.isArray(modalities) ? modalities.map(String) : ["text"],
-      contextTokens: Number.isFinite(Number(model.contextTokens ?? model.contextWindow)) ? Number(model.contextTokens ?? model.contextWindow) : null,
+      contextTokens: positiveContextTokens(model.contextTokens ?? model.contextWindow),
       reasoningEfforts: normalizeReasoningEfforts6(model.reasoningEfforts ?? reasoning.efforts),
       defaultReasoningEffort: normalizedReasoningEffort7(model.defaultReasoningEffort ?? reasoning.default),
       reasoningEffort: normalizedReasoningEffort7(model.reasoningEffort),
@@ -9809,7 +10271,7 @@ function formatContextUsage5(context) {
     context.promptTokens
   );
   const cacheHit = typeof cached === "number" && typeof promptForCache === "number" && promptForCache > 0 ? ` · 缓存命中 ${Math.min(100, Math.max(0, Math.round(cached / promptForCache * 100)))}%` : " · 缓存命中 --";
-  return `${formatTokenCount6(used)} / ${formatTokenCount6(limit)}${percent}${cacheHit}`;
+  return `${formatTokenCount9(used)} / ${formatTokenCount9(limit)}${percent}${cacheHit}`;
 }
 function firstFiniteNumber9(...values) {
   for (const value of values) {
@@ -9820,7 +10282,7 @@ function firstFiniteNumber9(...values) {
   }
   return null;
 }
-function formatTokenCount6(value) {
+function formatTokenCount9(value) {
   const number = Number(value);
   if (!Number.isFinite(number)) {
     return "--";
@@ -9874,42 +10336,47 @@ function clearAssistantDrafts4() {
   }
   state.assistantDrafts.clear();
 }
-function collapseAssistantDrafts4(finalText = "") {
-  const capturedDrafts = Array.from(state.assistantDrafts.values()).filter((draft) => String(draft.text ?? "").trim().length > 0);
+function collapseAssistantDrafts4(finalText = "", sourceAppendix = "") {
+  const capturedDrafts = Array.from(state.assistantDrafts.values()).map(snapshotDraft).filter((draft) => draft.text.trim().length > 0);
+  const capturedTools = Array.from(state.toolActivityCards?.values() ?? []).map(snapshotToolCard);
   clearAssistantDrafts4();
-  if (capturedDrafts.length === 0) {
+  state.toolActivityCards?.clear();
+  if (capturedDrafts.length === 0 && capturedTools.length === 0 && !sourceAppendix) {
     return;
   }
-  const visibleDrafts = capturedDrafts.filter((draft) => !isDuplicateDraftText9(draft.text, finalText));
-  const node = document.createElement("details");
-  node.className = `draft-summary${visibleDrafts.length === 0 ? " compact" : ""}`;
-  node.setAttribute("aria-live", "off");
-  const meta = visibleDrafts.length > 0 ? `已收起 · ${visibleDrafts.length} 轮` : "已收起 · 已汇入最终回复";
-  node.innerHTML = `
-    <summary>
-      <span class="status-dot"></span>
-      <span>思考过程</span>
-      <span class="draft-summary-meta">${meta}</span>
-    </summary>
-    <div class="draft-summary-list">
-      ${visibleDrafts.length === 0 ? `<div class="draft-summary-note">本轮流式草稿已合并到最终回复，没有额外过程内容。</div>` : ""}
-    </div>
-  `;
+  const visibleItems = [...capturedDrafts, ...capturedTools].filter((item) => item.kind === "tool" || !isDuplicateDraftText9(item.text, finalText)).sort((left, right) => left.order - right.order);
+  const node = createThinkingProcessDetails(visibleItems.length + Number(Boolean(sourceAppendix)));
   const list = node.querySelector(".draft-summary-list");
-  for (const draft of visibleDrafts) {
-    const item = document.createElement("section");
-    item.className = "draft-summary-item";
-    const title = document.createElement("div");
-    title.className = "draft-summary-title";
-    title.textContent = Number.isFinite(draft.round) ? `第 ${draft.round} 轮` : "思考";
-    const body = document.createElement("div");
-    body.className = "message-body draft-plain-text";
-    body.textContent = draft.text ?? "";
-    item.append(title, body);
-    list?.append(item);
+  for (const item of visibleItems) {
+    if (item.kind === "tool" && item.node) {
+      item.node.classList.add("folded-process-card");
+      list?.append(item.node);
+      continue;
+    }
+    list?.append(createThinkingProcessItem(item.title, item.text));
   }
+  if (sourceAppendix) list?.append(createThinkingProcessItem("引用来源", sourceAppendix, true));
   appendTranscriptNode4(node);
   scrollTranscript({ onlyIfNearBottom: true });
+}
+function snapshotDraft(draft) {
+  const round = Number(draft.round);
+  return {
+    kind: "draft",
+    order: Number(draft.order ?? 0),
+    title: Number.isFinite(round) ? `思考 · 第 ${round} 轮` : "思考",
+    text: String(draft.text ?? ""),
+    node: void 0
+  };
+}
+function snapshotToolCard(card) {
+  return {
+    kind: "tool",
+    order: Number(card.order ?? 0),
+    title: card.node?.querySelector(".activity-title")?.textContent ?? "工具",
+    text: card.node?.querySelector(".activity-detail")?.textContent ?? "",
+    node: card.node
+  };
 }
 var GUIDED_DRAFT_MARKER = "[引导接管前的草稿，非最终回复]";
 var INTERRUPTED_DRAFT_MARKER = "[中断草稿，非最终回复]";
@@ -9944,38 +10411,165 @@ function interruptedDraftLabel(round, steered) {
 function isThinkingProcessMessage(message) {
   return isPlainObject(message) && message.thinkingProcess === true && visibleTranscriptRole(String(message.role ?? "")) === "assistant";
 }
-function createThinkingProcessNode(message) {
+function createThinkingProcessNode(message, options = {}) {
   const record = isPlainObject(message) ? message : {};
-  const body = String(messageDisplayText2(record.content) ?? "").trim();
+  const finalText = options.finalText ?? "";
+  const stored = thinkingProcessItems(record.processItems, finalText);
+  const items = stored.length > 0 ? stored : fallbackThinkingProcessItems(record, options.precedingTools ?? [], finalText);
+  const node = createThinkingProcessDetails(items.length + Number(Boolean(options.sourceAppendix)));
+  const list = node.querySelector(".draft-summary-list");
+  for (const item of items) {
+    list?.append(item.kind === "tool" ? createFoldedToolCard(item.title, item.text, item.status) : createThinkingProcessItem(item.title, item.text));
+  }
+  if (options.sourceAppendix) list?.append(createThinkingProcessItem("引用来源", options.sourceAppendix, true));
+  return node;
+}
+function createThinkingProcessDetails(itemCount) {
   const node = document.createElement("details");
-  node.className = "draft-summary";
+  node.className = `draft-summary${itemCount === 0 ? " compact" : ""}`;
   node.setAttribute("aria-live", "off");
+  const meta = itemCount > 0 ? `已收起 · ${itemCount} 项` : "已收起 · 已汇入最终回复";
   node.innerHTML = `
     <summary>
       <span class="status-dot"></span>
       <span>思考过程</span>
-      <span class="draft-summary-meta">${body ? "已收起" : "已收起 · 已汇入最终回复"}</span>
+      <span class="draft-summary-meta">${meta}</span>
     </summary>
-    <div class="draft-summary-list"></div>
+    <div class="draft-summary-list">
+      ${itemCount === 0 ? `<div class="draft-summary-note">本轮流式草稿已合并到最终回复，没有额外过程内容。</div>` : ""}
+    </div>
   `;
-  const list = node.querySelector(".draft-summary-list");
-  if (body && list) {
-    const item = document.createElement("section");
-    item.className = "draft-summary-item";
-    const title = document.createElement("div");
-    title.className = "draft-summary-title";
-    title.textContent = "草稿";
-    const bodyNode = document.createElement("div");
-    bodyNode.className = "message-body draft-plain-text";
-    bodyNode.textContent = body;
-    item.append(title, bodyNode);
-    list.append(item);
-  } else if (list) {
-    const note = document.createElement("div");
-    note.className = "draft-summary-note";
-    note.textContent = "本轮流式草稿已合并到最终回复，没有额外过程内容。";
-    list.append(note);
+  return node;
+}
+function createThinkingProcessItem(label, text, markdown = false) {
+  const section = document.createElement("section");
+  section.className = "draft-summary-item";
+  const title = document.createElement("div");
+  title.className = "draft-summary-title";
+  title.textContent = label;
+  section.append(title);
+  if (text.trim()) {
+    const body = document.createElement("div");
+    if (markdown) {
+      body.className = "message-body markdown-body";
+      body.innerHTML = renderMarkdown(text, { toc: false });
+    } else {
+      body.className = "message-body draft-plain-text";
+      body.textContent = text;
+    }
+    section.append(body);
   }
+  return section;
+}
+function toolActivityCoveredByProcess(messages, index) {
+  const list = Array.isArray(messages) ? messages : [];
+  const message = list[index];
+  if (!isPlainObject(message) || message.toolActivity !== true) return false;
+  for (let cursor = index + 1; cursor < list.length; cursor += 1) {
+    const next = list[cursor];
+    if (!isPlainObject(next)) continue;
+    if (next.toolActivity === true || next.role === "tool") continue;
+    return next.thinkingProcess === true;
+  }
+  return false;
+}
+function followingAssistantText(messages, index) {
+  const list = Array.isArray(messages) ? messages : [];
+  for (let cursor = index + 1; cursor < list.length; cursor += 1) {
+    const message = list[cursor];
+    if (!isPlainObject(message)) continue;
+    if (message.toolActivity === true || message.thinkingProcess === true || message.role === "tool") continue;
+    if (visibleTranscriptRole(String(message.role ?? "")) === "assistant") {
+      return messageDisplayText2(message.content);
+    }
+    return "";
+  }
+  return "";
+}
+function precedingToolActivities(messages, index) {
+  const list = Array.isArray(messages) ? messages : [];
+  const tools = [];
+  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+    const message = list[cursor];
+    if (!isPlainObject(message)) continue;
+    if (message.toolActivity === true) {
+      tools.unshift(message);
+      continue;
+    }
+    if (message.role === "tool") continue;
+    break;
+  }
+  return tools;
+}
+function thinkingProcessItems(value, finalText) {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    if (!isPlainObject(entry)) return [];
+    const kind = entry.kind === "tool" ? "tool" : entry.kind === "draft" ? "draft" : "";
+    if (!kind) return [];
+    const text = String(entry.text ?? "");
+    if (kind === "draft" && (!text.trim() || isDuplicateDraftText9(text, finalText))) return [];
+    return [{
+      kind,
+      title: String(entry.title ?? (kind === "tool" ? "工具" : "思考")),
+      text,
+      status: kind === "tool" ? String(entry.status ?? "") : ""
+    }];
+  });
+}
+function fallbackThinkingProcessItems(record, precedingTools, finalText) {
+  const items = precedingTools.flatMap((message) => {
+    if (!isPlainObject(message)) return [];
+    return [{
+      kind: "tool",
+      title: String(messageDisplayText2(message.content) ?? "工具"),
+      text: String(message.toolDetail ?? ""),
+      status: String(message.toolStatus ?? "")
+    }];
+  });
+  const body = String(messageDisplayText2(record.content) ?? "").trim();
+  if (body && !isDuplicateDraftText9(body, finalText)) {
+    items.push({ kind: "draft", title: "思考", text: body, status: "" });
+  }
+  return items;
+}
+function foldedToolStatus(status, title) {
+  const value = String(status ?? "").trim();
+  if (value === "failed" || value === "blocked" || value === "running" || value === "completed") return value;
+  if (/未成功|失败/.test(title)) return "failed";
+  if (/被阻止/.test(title)) return "blocked";
+  if (title.startsWith("正在")) return "running";
+  return "completed";
+}
+function foldedToolTone(status) {
+  if (status === "failed") return "tool-failed";
+  if (status === "blocked") return "tool-blocked";
+  if (status === "running") return "tool-running";
+  return "tool-ok";
+}
+function foldedToolMark(status) {
+  if (status === "failed") return "×";
+  if (status === "blocked") return "!";
+  if (status === "running") return "•";
+  return "✓";
+}
+function createFoldedToolCard(title, detail, status) {
+  const resolved = foldedToolStatus(status, title);
+  const node = document.createElement("div");
+  node.className = `activity-card tool-bar ${foldedToolTone(resolved)} folded-process-card`;
+  node.innerHTML = `
+    <button class="activity-head" type="button" aria-expanded="false">
+      <span class="tool-mark" aria-hidden="true">${foldedToolMark(resolved)}</span>
+      <div class="activity-title">${escapeHtml(title)}</div>
+      <span class="chevron">⌄</span>
+    </button>
+    <div class="activity-detail">${escapeHtml(detail)}</div>
+  `;
+  const toggle = node.querySelector(".activity-head");
+  toggle?.addEventListener("click", () => {
+    node.classList.toggle("open");
+    toggle.setAttribute("aria-expanded", String(node.classList.contains("open")));
+  });
   return node;
 }
 function isInterruptedDraftMessage(message) {
@@ -10458,7 +11052,7 @@ function renderQueueItem9(item, index) {
   return `
     <div class="queue-item${item.kind === "guide" ? " guide" : ""}">
       <span>${index + 1}</span>
-      <strong>${item.kind === "guide" ? "引导" : item.kind === "wakeup" ? "接续" : item.kind === "goal-continue" ? "Goal 续跑" : "排队"}</strong>
+      <strong>${item.kind === "guide" ? "引导" : item.kind === "wakeup" ? "接续" : item.kind === "goal-continue" ? "Goal 续跑" : item.quickMode ? "快速" : "排队"}</strong>
       <em>${escapeHtml(item.preview ?? "")}</em>
       <div class="queue-actions">
         ${item.kind === "guide" || item.kind === "wakeup" || item.kind === "goal-continue" ? "" : `<button type="button" class="queue-guide-button" data-guide-queue-id="${escapeHtml(item.id)}" ${isCancelling ? "disabled" : ""}>引导</button>`}
@@ -11592,7 +12186,7 @@ export {
   clearBootstrapStatus2 as clearBootstrapStatus,
   clearContentSearch,
   clearEventConnectTimer4 as clearEventConnectTimer,
-  clearEventReconnectTimer3 as clearEventReconnectTimer,
+  clearEventReconnectTimer4 as clearEventReconnectTimer,
   clearEventStaleTimer4 as clearEventStaleTimer,
   clearModelConfigFailure7 as clearModelConfigFailure,
   clearPendingGuide,
@@ -11600,11 +12194,12 @@ export {
   clearReasoningCapabilityControls7 as clearReasoningCapabilityControls,
   clearTranscript,
   closeActiveModal,
-  closeEventSource3 as closeEventSource,
+  closeEventSource4 as closeEventSource,
   collapseAssistantDrafts4 as collapseAssistantDrafts,
   collapseCompletedActivities4 as collapseCompletedActivities,
   collectModalBackground,
   columnLabel2 as columnLabel,
+  commitModelContextInput,
   compactResultLine9 as compactResultLine,
   composerHasOutboundContent,
   composerHeightFor3 as composerHeightFor,
@@ -11620,6 +12215,7 @@ export {
   copyCodeBlock10 as copyCodeBlock,
   copyProjectPath,
   copySessionId,
+  createActivityCardNode,
   createInterruptedDraftNode,
   createMessageNode4 as createMessageNode,
   createThinkingProcessNode,
@@ -11672,12 +12268,13 @@ export {
   focusModalInitialTarget,
   focusTrapTarget,
   followTranscript2 as followTranscript,
+  followingAssistantText,
   formatBytes2 as formatBytes,
   formatContextUsage5 as formatContextUsage,
   formatNumber2 as formatNumber,
   formatRelativeTime5 as formatRelativeTime,
   formatTime,
-  formatTokenCount6 as formatTokenCount,
+  formatTokenCount9 as formatTokenCount,
   gatewayCredentialAction7 as gatewayCredentialAction,
   gatewayProfileById5 as gatewayProfileById,
   gatewayProfileReadonlyLabel6 as gatewayProfileReadonlyLabel,
@@ -11704,6 +12301,7 @@ export {
   handleModelConfigInput3 as handleModelConfigInput,
   handleModelConfigModelIdChanged6 as handleModelConfigModelIdChanged,
   handleModelConfigPanelClick3 as handleModelConfigPanelClick,
+  handleModelContextKeydown,
   handleModelPanelChange3 as handleModelPanelChange,
   handleModelPanelClick3 as handleModelPanelClick,
   handleModelStatusActivate3 as handleModelStatusActivate,
@@ -11838,6 +12436,7 @@ export {
   permissionIndexForKey3 as permissionIndexForKey,
   pickExhibitFile,
   postJson,
+  precedingToolActivities,
   previewText9 as previewText,
   previewWidthBounds3 as previewWidthBounds,
   primaryLiveActivity5 as primaryLiveActivity,
@@ -11850,6 +12449,7 @@ export {
   questionResolutionText4 as questionResolutionText,
   rawFileUrl2 as rawFileUrl,
   readDocumentAttachment,
+  readHighPerformanceMode,
   readImageAttachment,
   reasoningCapabilityCandidate7 as reasoningCapabilityCandidate,
   reasoningCapabilityIsActionable7 as reasoningCapabilityIsActionable,
@@ -11943,6 +12543,8 @@ export {
   runContextAction9 as runContextAction,
   saveAgentRoutingForm,
   saveDefaultModelSelection6 as saveDefaultModelSelection,
+  saveDraftHighPerformanceMode,
+  saveHighPerformanceMode,
   saveModelConfig3 as saveModelConfig,
   saveScheduleForm,
   saveSettingsConfig3 as saveSettingsConfig,
@@ -12033,10 +12635,14 @@ export {
   syncVisualViewport3 as syncVisualViewport,
   tablePreviewMeta2 as tablePreviewMeta,
   tableTruncationNote2 as tableTruncationNote,
+  testCatalogModel,
   toggleLiveStatusDetails3 as toggleLiveStatusDetails,
   toggleModelPanel5 as toggleModelPanel,
   toggleQuestionChoice9 as toggleQuestionChoice,
   toggleSidebar,
+  toolActivityCoveredByProcess,
+  toolBarMark,
+  toolBarTone,
   transcriptFirstContentNode4 as transcriptFirstContentNode,
   transcriptMessageAttachments,
   transcriptNodeTop4 as transcriptNodeTop,
@@ -12046,6 +12652,7 @@ export {
   trimTranscriptWindow4 as trimTranscriptWindow,
   uniqueAgentModelCandidates7 as uniqueAgentModelCandidates,
   unresolvedModelStatusHtml5 as unresolvedModelStatusHtml,
+  updateActivityCardNode,
   updateAgentModelPickerManualStatus6 as updateAgentModelPickerManualStatus,
   updateConfigRevisions,
   updateContextActions2 as updateContextActions,
@@ -12058,8 +12665,10 @@ export {
   updateSessionStatus,
   updateTranscriptJump,
   updateTurnChangeStats,
+  upsertToolActivityCard,
   userMessageDisplayText2 as userMessageDisplayText,
   userTranscriptDisplayText,
+  visibleActivityFiles,
   workflowItem4 as workflowItem,
   workflowSection4 as workflowSection
 };

@@ -8,7 +8,7 @@ import { createSessionStore } from "../storage/session-store.ts";
 import { collectSessionFiles } from "./files.ts";
 import { applyPermissionMode, normalizePermissionMode, permissionModeSummary } from "./permissions.ts";
 import { createDashboardSchedule, deleteDashboardSchedule, listDashboardSchedules, pauseDashboardSchedule, resumeDashboardSchedule, SCHEDULE_TICK_MS, tickDashboardSchedules } from "./runtime/schedules.ts";
-import { runtimeImportModelSource, runtimeSaveAgentRouting, runtimeSaveProviderAgentModels } from "./runtime/source-import.ts";
+import { runtimeImportModelSource, runtimeSaveAgentRouting, runtimeSaveModelContext, runtimeSaveProviderAgentModels } from "./runtime/source-import.ts";
 import {
   publicV2ConfigState,
   saveV2DefaultModel,
@@ -36,6 +36,7 @@ import {
   runtimeProbeGateway,
   runtimeProbeModelCapabilities,
   runtimeProbeVisionCapability,
+  runtimeTestCatalogModel,
   runtimeDeleteModelConfig,
   runtimeDeleteGatewayProfile,
   runtimeSwitchGatewayProfile,
@@ -409,6 +410,7 @@ export function createDashboardRuntime(options: CreateDashboardRuntimeOptions) {
     probeGateway: (input: DashboardRequestInput = {}) => runtimeProbeGateway(ctx, input),
     probeModelCapabilities: (input: DashboardRequestInput = {}, request: { signal?: AbortSignal } = {}) => runtimeProbeModelCapabilities(ctx, input, request),
     probeVisionCapability: (input: DashboardRequestInput = {}, request: { signal?: AbortSignal } = {}) => runtimeProbeVisionCapability(ctx, input, request),
+    testCatalogModel: (input: DashboardRequestInput = {}, request: { signal?: AbortSignal } = {}) => runtimeTestCatalogModel(ctx, input, request),
     deleteModelConfig: (input: DashboardRequestInput = {}) => runtimeDeleteModelConfig(ctx, input),
     deleteGatewayProfile: (input: DashboardRequestInput = {}) => runtimeDeleteGatewayProfile(ctx, input),
     switchGatewayProfile: (input: DashboardRequestInput = {}) => runtimeSwitchGatewayProfile(ctx, input),
@@ -439,6 +441,7 @@ export function createDashboardRuntime(options: CreateDashboardRuntimeOptions) {
     shutdown: (input: DashboardRequestInput = {}) => runtimeShutdown(ctx, input),
     sessionFiles: (sessionId: string) => runtimeSessionFiles(ctx, sessionId),
     importModelSource: (input: DashboardRequestInput = {}) => runtimeImportModelSource(ctx, input),
+    saveModelContext: (input: DashboardRequestInput = {}) => runtimeSaveModelContext(ctx, input),
     saveAgentRouting: (input: DashboardRequestInput = {}) => runtimeSaveAgentRouting(ctx, input),
     saveProviderAgentModels: (input: DashboardRequestInput = {}) => runtimeSaveProviderAgentModels(ctx, input),
     listSchedules: () => listDashboardSchedules(ctx.cwd),

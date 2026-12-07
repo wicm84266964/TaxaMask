@@ -49,6 +49,7 @@ import {
 } from "./gateway-probe.ts";
 import {
   applyDashboardGoal,
+  publicDashboardGoal,
   persistGoalSnapshot,
   sessionRecordGoalStatus
 } from "./goal-runtime.ts";
@@ -122,6 +123,7 @@ import {
   activeReplayCursor,
   activeSessionRecord,
   assistantTranscriptText,
+  finalAssistantTranscriptText,
   boundedSessionCwd,
   compareSessionRecords,
   createSnapshotReadState,
@@ -205,14 +207,16 @@ export async function runtimeListSessionRecords(ctx: DashboardFactoryState) {
   const persisted = records.map((record) => ({
     id: String(record.id ?? ""),
     title: record.title || record.prompt || "未命名任务",
-    status: record.status ?? "unknown",
+    status: record.status === "running" ? "paused" : record.status ?? "unknown",
+    active: false,
+    running: false,
     model: record.model ?? "",
     modifiedAt: record.modifiedAt,
     finishedAt: record.finishedAt ?? null,
     transcriptMessages: record.transcriptMessages ?? 0,
     readable: record.readable !== false,
     encrypted: record.encrypted === true,
-    goalStatus: sessionRecordGoalStatus(record)
+    goalStatus: sessionRecordGoalStatus(record) === "running" ? "paused" : sessionRecordGoalStatus(record)
   }));
   const byId = new Map<string, Record<string, unknown>>(persisted.map((record) => [record.id, record]));
   const activeStates = [...ctx.active.values()];
@@ -222,6 +226,7 @@ export async function runtimeListSessionRecords(ctx: DashboardFactoryState) {
       groups: groupSnapshots.get(path.resolve(state.session.cwd)) ?? []
     });
     const activeRecord = activeSessionRecord(state, byId.get(state.session.id), snapshot);
+    if (!state.running && activeRecord.goalStatus === "running") activeRecord.goalStatus = "paused";
     byId.set(activeRecord.id, activeRecord);
   }
   return Array.from(byId.values()).sort(compareSessionRecords);
@@ -241,7 +246,7 @@ export async function runtimeReadSession(ctx: DashboardFactoryState, selector: u
     : {};
   const session = activeState?.session ?? null;
   const storedPage = result.ok
-    ? await readStoredTranscriptPage(store, metadata)
+    ? await readStoredTranscriptPage(store, metadata, {}, activeState)
     : createTranscriptPageResult([]);
   if (!storedPage.ok) {
     return transcriptPageReadError(storedPage);
@@ -251,6 +256,9 @@ export async function runtimeReadSession(ctx: DashboardFactoryState, selector: u
     : storedPage;
   const transcript = includeInterruptedDraftsFromEvents(transcriptPage.messages, activeState);
   const finalText = activeState?.finalOutput || assistantTranscriptText(transcript);
+  const deliveryText = activeState
+    ? (!activeState.running && activeState.status === "completed" ? activeState.finalOutput : "")
+    : metadata.status === "completed" ? finalAssistantTranscriptText(transcript) : "";
   const snapshotState = activeState ?? createSnapshotReadState(metadata, ctx.cwd);
   const backgroundSnapshot = snapshotState ? await buildBackgroundSubagentSnapshot(snapshotState) : null;
   return {
@@ -258,7 +266,7 @@ export async function runtimeReadSession(ctx: DashboardFactoryState, selector: u
     session: {
       id: activeState?.session.id ?? metadata.id,
       title: session?.title || metadata.title || metadata.prompt || "未命名任务",
-      status: activeState ? activeDashboardStatus(activeState) : metadata.status ?? "unknown",
+      status: activeState ? activeDashboardStatus(activeState) : metadata.status === "running" ? "paused" : metadata.status ?? "unknown",
       cwd: session?.cwd ?? metadata.cwd ?? ctx.cwd,
       prompt: session?.prompt ?? metadata.prompt ?? "",
       outputBytes: metadata.outputBytes ?? 0,
@@ -269,10 +277,11 @@ export async function runtimeReadSession(ctx: DashboardFactoryState, selector: u
       eventCursor: activeState ? activeReplayCursor(activeState) : null,
       sessionStatus: activeState ? sessionStatusSummary(activeState.session) : sessionStatusFromMetadata(metadata, config),
       permission: permissionModeSummary(activeState?.session ?? metadata),
-      goal: publicGoalSnapshot(
+      goal: publicDashboardGoal(
         activeState?.session?.goal ?? (isPlainObject(metadata.goal) ? metadata.goal : null),
         activeState?.session?.config,
-        activeState?.session?.usage ?? metadata.usage
+        activeState?.session?.usage ?? metadata.usage,
+        activeState?.running === true
       ),
       transcript,
       transcriptPage: transcriptPage.summary,
@@ -280,8 +289,10 @@ export async function runtimeReadSession(ctx: DashboardFactoryState, selector: u
       files: collectSessionFiles({
         cwd: session?.cwd ?? metadata.cwd ?? ctx.cwd,
         workflow: session?.workflow ?? metadata.workflow ?? null,
+        visualEvidence: session?.visualEvidence,
+        transcriptMessages: session?.transcriptMessages ?? transcript,
         artifacts: metadata.artifacts ?? session?.artifacts ?? null
-      }, finalText),
+      }, deliveryText),
       workflow: session?.workflow ?? metadata.workflow ?? null,
       backgroundSnapshot: backgroundSnapshot ? publicBackgroundSnapshot(backgroundSnapshot) : null,
       modifiedAt: metadata.modifiedAt ?? null,
@@ -305,7 +316,7 @@ export async function runtimeReadTranscriptPage(ctx: DashboardFactoryState, inpu
   }
   const metadata = result.ok ? result.metadata ?? {} : {};
   const storedPage = result.ok
-    ? await readStoredTranscriptPage(store, metadata, { before: input.before, limit: input.limit })
+    ? await readStoredTranscriptPage(store, metadata, { before: input.before, limit: input.limit }, activeState)
     : createTranscriptPageResult([], { before: input.before, limit: input.limit });
   if (!storedPage.ok) {
     return transcriptPageReadError(storedPage);

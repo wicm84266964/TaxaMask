@@ -150,9 +150,13 @@ export type DashboardTurnAttachment = {
 
 export type DashboardQueueItem = {
   id: string;
+  quickMode?: boolean;
   prompt?: string;
   kind?: string;
   permissionMode?: string;
+  permissionSource?: "request" | "goal";
+  requestedPermissionMode?: string;
+  requiresPermissionConfirmation?: boolean;
   attachments?: DashboardTurnAttachment[];
   [key: string]: unknown;
 };
@@ -203,9 +207,14 @@ export type DashboardActiveSessionState = {
   disposed: boolean;
   controller: AbortController | null;
   currentPrompt: string;
+  currentQuickMode?: boolean;
+  currentUserRecorded?: boolean;
   currentTurnId: string;
   currentAttachmentBytes: number;
   currentTranscriptStart: number;
+  currentTranscriptArchiveEnd?: number;
+  currentTranscriptVisibleTotal?: number;
+  currentStableTranscript?: AgentSession["messages"];
   currentPermissionMode: string;
   unattendedSchedule?: boolean;
   turnEnv: NodeJS.ProcessEnv | null;
@@ -257,6 +266,7 @@ export class ActiveSessionCapacityError extends Error {
 
 export type DashboardRequestInput = {
   sessionId?: string;
+  quickMode?: boolean;
   clientId?: string;
   saveTarget?: string;
   section?: string;
@@ -428,6 +438,7 @@ export type EnsureTurnStateOptions = {
   env?: NodeJS.ProcessEnv;
   sessionId?: string;
   mode?: string;
+  preservePermission?: boolean;
   modelId?: string;
   reasoningEffort?: string;
   config?: LabAgentConfig;

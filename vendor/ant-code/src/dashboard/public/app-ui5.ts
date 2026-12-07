@@ -118,6 +118,7 @@ export function modelSettingsHtml() {
           <button class="settings-primary-action" type="button" data-action="refresh-source" data-profile-id="${escapeAttribute(inspectedProfile?.id || "")}"${!inspectedProfile || state.settingsRefreshing || state.running ? " disabled" : ""}>刷新目录</button>
         </div>
       </div>
+      <p class="settings-source-note">每一行可以改这个模型的上下文上限。留空则不单独限制，压缩仍按本地预算，默认 20 万。任务进行中也可以保存，当前这轮仍用原来的上限，下一轮再生效。刷新目录会保留已经保存的数字。</p>
       <div class="settings-model-list">
         ${models.map((model) => settingsModelHtml(model, inspectedProfile, models.length)).join("") || `<div class="settings-empty">该来源还没有模型。添加来源时会一次读入目录。</div>`}
       </div>
@@ -426,10 +427,21 @@ export function scopedDefaultModelLabel(selection: DashboardScopedDefaultSelecti
 export function settingsModelHtml(model: DashboardModelOption, profile: DashboardGatewayProfile | null | undefined, modelCount: number) {
   const tags = modelCapabilityLabels(model);
   const efforts = normalizeReasoningEfforts(model.reasoningEfforts);
-  const context = Number.isFinite(model.contextTokens) ? `${formatTokenCount(model.contextTokens)} 上下文` : "";
+  const contextValue = Number.isInteger(model.contextTokens) && Number(model.contextTokens) > 0 ? String(model.contextTokens) : "";
+  const contextLocked = profile?.editable === false || state.settingsRefreshing || state.settingsSaving;
+  const contextScope = profile?.saveTarget === "global" || profile?.saveTarget === "project" ? profile.saveTarget : "";
+  const contextTitle = profile && profile.editable === false
+    ? gatewayProfileReadonlyLabel(profile)
+    : state.running
+      ? "正整数。离开输入框或按回车保存。当前这轮仍用原来的上限，下一轮再生效。"
+      : "正整数。离开输入框或按回车保存。留空则不单独限制这个模型。";
   const scopedDefault = state.modelDefaultSelections[state.modelDefaultScope];
   const isScopedDefault = scopedDefault?.provider === (profile?.id || "")
     && scopedDefault?.model === model.id;
+  const testKey = providerModelKey(profile?.id || "", model.id);
+  const testResult = state.modelCatalogTestResults[testKey];
+  const testing = state.modelCatalogTestKey === testKey;
+  const testBusy = Boolean(state.modelCatalogTestKey);
   return `
     <div class="settings-model-row${isScopedDefault ? " scope-default" : ""}">
       <div class="settings-row-main">
@@ -440,11 +452,16 @@ export function settingsModelHtml(model: DashboardModelOption, profile: Dashboar
         <span>${escapeHtml(model.id)}</span>
         <div class="settings-model-tags">
           ${tags.map((tag: unknown) => `<span>${escapeHtml(tag)}</span>`).join("")}
-          ${context ? `<span>${escapeHtml(context)}</span>` : ""}
           ${efforts.length > 0 ? `<span>思考 ${escapeHtml(efforts.map((effort) => effort.label).join(" / "))}</span>` : ""}
         </div>
+        <label class="settings-model-context">
+          <span>上下文</span>
+          <input name="contextTokens" inputmode="numeric" pattern="[0-9]*" data-action="save-model-context" data-model-id="${escapeAttribute(model.id)}" data-profile-id="${escapeAttribute(profile?.id || "")}" data-save-target="${escapeAttribute(contextScope)}" data-saved-value="${escapeAttribute(contextValue)}" value="${escapeAttribute(contextValue)}" placeholder="例如 400000" aria-label="${escapeAttribute(`${model.label || model.id} 的上下文窗口`)}" title="${escapeAttribute(contextTitle)}"${contextLocked ? " disabled" : ""} />
+        </label>
+        ${testResult?.message ? `<small class="settings-model-test ${escapeAttribute(testResult.tone)}">${escapeHtml(testResult.message)}</small>` : ""}
       </div>
       <div class="settings-row-actions">
+        <button type="button" data-action="test-model" data-model-id="${escapeAttribute(model.id)}" data-profile-id="${escapeAttribute(profile?.id || "")}" title="发送一张程序内小图，并探测这条路线接受的思考档位。确认的能力将保存到模型配置，未确认的能力保持原配置。可能产生少量用量。" ${testBusy || state.settingsRefreshing || state.running ? "disabled" : ""}>${testing ? "测试中" : "测试"}</button>
         <button type="button" data-action="use-model" data-model-id="${escapeAttribute(model.id)}" data-profile-id="${escapeAttribute(profile?.id || "")}" ${isScopedDefault || state.settingsRefreshing || state.running || state.modelSwitching ? "disabled" : ""}>${isScopedDefault ? "已设为默认" : "设为默认"}</button>
       </div>
     </div>
@@ -714,6 +731,38 @@ export async function saveSettingsConfig(event: Event) {
 }
 
 /** @param {any} event */
+export async function testCatalogModel(modelId: string | null | undefined, providerId: string | null | undefined) {
+  const key = providerModelKey(providerId || "", modelId || "");
+  if (!modelId || !providerId || state.modelCatalogTestKey) return;
+  state.modelCatalogTestKey = key;
+  state.modelCatalogTestResults = {
+    ...state.modelCatalogTestResults,
+    [key]: { tone: "", message: "正在测试视觉和思考档位…" }
+  };
+  renderSettingsView();
+  try {
+    const result = await postJson("/api/model-catalog/test", {
+      providerId,
+      profileId: providerId,
+      modelId
+    }, { timeoutMs: 40_000 });
+    if (!result.ok) throw new Error(result.error || "模型测试失败");
+    await refreshSettingsConfiguration();
+    state.modelCatalogTestResults = {
+      ...state.modelCatalogTestResults,
+      [key]: { tone: "success", message: String(result.summary || "测试完成") }
+    };
+  } catch (error) {
+    state.modelCatalogTestResults = {
+      ...state.modelCatalogTestResults,
+      [key]: { tone: "error", message: errorMessageOf(error) || "模型测试失败" }
+    };
+  } finally {
+    if (state.modelCatalogTestKey === key) state.modelCatalogTestKey = "";
+    renderSettingsView();
+  }
+}
+
 export async function handleSettingsClick(event: Event) {
   const scheduleButton = eventTargetOf(event).closest("button[data-schedule-action]");
   if (scheduleButton instanceof HTMLButtonElement && state.settingsSection === "schedules") {
@@ -770,6 +819,8 @@ export async function handleSettingsClick(event: Event) {
     showModelConfigPanel(action.dataset.modelId, action.dataset.profileId, "edit-model");
   } else if (action.dataset.action === "edit-gateway-profile") {
     showModelConfigPanel("", action.dataset.profileId, "edit-profile");
+  } else if (action.dataset.action === "test-model") {
+    await testCatalogModel(action.dataset.modelId, action.dataset.profileId);
   } else if (action.dataset.action === "use-model") {
     await saveDefaultModelSelection(
       action.dataset.modelId,
@@ -836,6 +887,7 @@ export function renderModelConfigPanel() {
     : null;
   const addingSource = state.modelConfigIntent === "add-source";
   const editingChannel = state.modelConfigIntent === "edit-profile";
+  const savedRouteName = editingChannel && editingProfile ? providerRouteLabel(editingProfile) : "";
   const channelForm = addingSource || editingChannel;
   const addingModel = state.modelConfigIntent === "add-model";
   const current: DashboardModelOption = editing ?? { id: "" };
@@ -951,8 +1003,8 @@ export function renderModelConfigPanel() {
       <div class="model-config-grid">
         ${channelForm ? `<label>
           <span>路线名</span>
-          <input name="routeName" required maxlength="64" spellcheck="false" placeholder="例如 work、personal" />
-          <small class="gateway-url-hint">同一地址的不同密钥请用不同路线名，例如 work、personal。聊天里按这个名字切换。</small>
+          <input name="routeName" required maxlength="64" spellcheck="false" value="${escapeAttribute(savedRouteName)}" placeholder="例如 work、personal" />
+          <small class="gateway-url-hint">${editingChannel ? "已保存的路线名会显示在这里。改名只改聊天里看到的名字，不会新建路线。" : "同一地址的不同密钥请用不同路线名，例如 work、personal。聊天里按这个名字切换。"}</small>
         </label>` : ""}
         <label>
           <span>网关 URL</span>

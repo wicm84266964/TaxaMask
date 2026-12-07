@@ -106,8 +106,10 @@ import {
 } from "./approvals.ts";
 import {
   queueBackgroundWakePrompt,
-  scheduleBackgroundSubagentSnapshot
+  scheduleBackgroundSubagentSnapshot,
+  scheduleDashboardIdleWake
 } from "./background.ts";
+import { cancelIdleWakeContinuation, hasPendingWakeHandoffs } from "../../agents/wake-batch.ts";
 import {
   isAllowedDocumentExtension,
   extensionOfName,
@@ -390,6 +392,7 @@ export function turnRequestFingerprint(input: DashboardRequestInput = {}) {
   updateFingerprintField(hash, "sessionId", String(input.sessionId ?? "").trim());
   updateFingerprintField(hash, "prompt", String(input.prompt ?? ""));
   updateFingerprintField(hash, "permissionMode", String(input.permissionMode ?? ""));
+  updateFingerprintField(hash, "quickMode", String(input.quickMode === true));
   const attachments = Array.isArray(input.attachments) ? input.attachments : [];
   updateFingerprintField(hash, "attachmentCount", String(attachments.length));
   for (let index = 0; index < attachments.length; index += 1) {
@@ -427,12 +430,56 @@ export function pruneTurnRequests(records: Map<string, TurnRequestRecord>) {
 }
 
 
+// Only active Goal work may supply unattended elevation; paused Goals do not.
+export function goalAllowsQueueElevation(state: DashboardActiveSessionState) {
+  return state.session.goal?.enabled === true && ["active", "running"].includes(state.session.goal.status);
+}
+
+function recordQueuePermission(state: DashboardActiveSessionState, item: DashboardQueueItem, requestedMode: string) {
+  if (item.kind === "schedule") return; // Schedules have their own authorization.
+  item.permissionSource = goalAllowsQueueElevation(state) ? "goal" : "request";
+  // During Goal, fullAccess may just be the UI's inherited mode, not a fresh
+  // authorization. Preserve only independently known request permissions.
+  if (item.permissionSource === "request" || requestedMode !== "fullAccess") {
+    item.requestedPermissionMode = requestedMode;
+  }
+}
+
+export function elevateQueueItemForGoal(state: DashboardActiveSessionState, item: DashboardQueueItem) {
+  if (!goalAllowsQueueElevation(state) || item.kind === "schedule") return;
+  if (item.permissionSource === "request" && item.permissionMode === "fullAccess") return;
+  if (item.permissionSource !== "goal") {
+    if (item.permissionMode !== "fullAccess") item.requestedPermissionMode = item.permissionMode;
+    item.permissionSource = "goal";
+  }
+  item.permissionMode = "fullAccess";
+}
+
+export function revokeGoalQueueElevation(state: DashboardActiveSessionState, fallbackMode: string) {
+  for (const item of state.queuedPrompts) {
+    if (item.kind === "schedule" || item.permissionSource === "request") continue;
+    if (item.permissionSource === "goal" && item.requestedPermissionMode) {
+      item.permissionMode = item.requestedPermissionMode;
+      item.permissionSource = "request";
+    } else if (item.permissionMode === "fullAccess") {
+      item.permissionMode = normalizePermissionMode(fallbackMode);
+      item.requiresPermissionConfirmation = true;
+    }
+  }
+}
+
 /** @param {Record<string, any>} state */
 export function takeNextQueueItem(state: DashboardActiveSessionState) {
+  // A turn can also pause Goal through interruption/failure, without a stop API.
+  if (state.session.goal?.enabled && !goalAllowsQueueElevation(state)) {
+    revokeGoalQueueElevation(state, state.session.goal.previousPermissionMode);
+  }
   const hasUserWork = state.queuedPrompts.some((item) => ["guide", "prompt", "wakeup", "schedule"].includes(item.kind ?? ""));
   if (hasUserWork) {
     dropGoalContinueItems(state);
   }
+  // Ambiguous Goal-era authorization must not silently drain the queue.
+  if (state.queuedPrompts[0]?.requiresPermissionConfirmation) return null;
   return state.queuedPrompts.shift() ?? null;
 }
 
@@ -466,7 +513,9 @@ export async function startDashboardTurn(context: DashboardRuntimeContext, input
   if (!trust.trusted) {
     return { ok: false, status: 403, error: "请先确认工作区信任", trust };
   }
-  let mode = normalizePermissionMode(input.permissionMode);
+  const requestedMode = normalizePermissionMode(input.permissionMode);
+  const quickMode = input.quickMode === true && turnSubmissionKind(input) === "prompt";
+  let mode = requestedMode;
   const createdThisRequest = !normalized.sessionId;
   const run = async () => {
     const configEnv = await context.resolveConfigEnv();
@@ -513,6 +562,12 @@ export async function startDashboardTurn(context: DashboardRuntimeContext, input
     if (state.quarantinedTurnId) {
       return quarantinedSessionResult(state);
     }
+    if (quickMode && (state.session.goal?.enabled || input.goalMode === true)) {
+      return { ok: false, status: 409, code: "QUICK_MODE_GOAL_CONFLICT", error: "请先退出 Goal 再发送快速消息" };
+    }
+    if (input.goalMode === true && (state.currentQuickMode || state.queuedPrompts.some((item) => item.quickMode))) {
+      return { ok: false, status: 409, code: "QUICK_MODE_GOAL_CONFLICT", error: "请等快速消息处理完后再启用 Goal" };
+    }
     if (state.running && isConfigV2Enabled(loadedConfig)) {
       const admission = dashboardSessionV2MutationView(state.session, loadedConfig);
       if (admission.resolution.status !== "resolved") {
@@ -534,7 +589,7 @@ export async function startDashboardTurn(context: DashboardRuntimeContext, input
     }
     state.hooksTrusted = trust.trusted;
     const eventCursor = state.eventSequence;
-    if (state.session.goal?.enabled) {
+    if (goalAllowsQueueElevation(state)) {
       mode = "fullAccess";
     } else if (input.goalMode === true && String(input.goalText ?? "").trim()) {
       const created = enableGoalState({
@@ -574,7 +629,11 @@ export async function startDashboardTurn(context: DashboardRuntimeContext, input
         };
       }
       const item = enqueuePrompt(state, prompt, mode, turnSubmissionKind(input), attachments);
-      if (item) decorateScheduleQueueItem(item, input);
+      if (item) {
+        item.quickMode = quickMode;
+        decorateScheduleQueueItem(item, input);
+        recordQueuePermission(state, item, requestedMode);
+      }
       if (!item) {
         return queueFullResult(state);
       }
@@ -601,6 +660,8 @@ export async function startDashboardTurn(context: DashboardRuntimeContext, input
     }
 
     const item = decorateScheduleQueueItem(createQueueItem(prompt, mode, turnSubmissionKind(input), "", attachments), input);
+    item.quickMode = quickMode;
+    recordQueuePermission(state, item, requestedMode);
     beginPrompt(state, item, configEnv);
     return {
       ok: true,
@@ -710,8 +771,8 @@ export async function ensureTurnState(active: ActiveSessionMap, options: EnsureT
     if (!state.running && options.config) {
       applySessionConfig(state.session, configForExistingSession(state.session, options.config));
     }
-    if (!state.running) {
-      if (state.session.goal?.enabled) {
+    if (!state.running && !options.preservePermission) {
+      if (goalAllowsQueueElevation(state)) {
         applyPermissionMode(state.session, "fullAccess");
       } else if (options.mode) {
         applyPermissionMode(state.session, options.mode);
@@ -761,7 +822,9 @@ export async function ensureTurnState(active: ActiveSessionMap, options: EnsureT
         applySessionReasoningEffort(session, options.reasoningEffort);
       }
     }
-    applyPermissionMode(session, session.goal?.enabled ? "fullAccess" : (options.mode ?? "plan"));
+    if (!options.preservePermission) {
+      applyPermissionMode(session, session.goal?.enabled && ["active", "running"].includes(session.goal.status) ? "fullAccess" : (options.mode ?? "plan"));
+    }
     state = createTurnState(session, options.runTurn, { persisted: Boolean(options.sessionId) });
     active.set(session.id, state);
     return state;
@@ -811,8 +874,8 @@ export function createTurnState(
   };
 }
 
-function artifactFingerprint(files: Array<{ relativePath?: string }>): string {
-  return files.map((file) => String(file.relativePath ?? "").toLowerCase()).join("\n");
+function artifactFingerprint(files: Array<{ relativePath?: string; revision?: string; delivered?: boolean }>): string {
+  return files.map((file) => `${file.relativePath}:${file.revision}:${file.delivered}`).join("\n");
 }
 
 function rememberSessionArtifactFingerprint<T extends { relativePath?: string }>(state: DashboardActiveSessionState, files: T[]): T[] {
@@ -824,7 +887,7 @@ function publishSessionArtifacts(state: DashboardActiveSessionState) {
   if (!state.currentTurnId || state.disposed) {
     return;
   }
-  const files = collectSessionFiles(state.session, state.finalOutput);
+  const files = collectSessionFiles(state.session);
   const fingerprint = artifactFingerprint(files);
   if (fingerprint === state.lastArtifactFingerprint) {
     return;
@@ -879,12 +942,15 @@ export async function prepareDashboardSessionForQueuedTurn(state: DashboardActiv
 export function beginPrompt(state: DashboardActiveSessionState, item: DashboardQueueItem, env: NodeJS.ProcessEnv | undefined) {
   if (
     state.disposed
+    || item.requiresPermissionConfirmation
+    || (item.kind === GOAL_CONTINUE_KIND && !goalAllowsQueueElevation(state))
     || state.running
     || state.quarantinedTurnId
     || (isPlainObject(state.session.modelSelectionInvalidation) && state.session.modelSelectionInvalidation.status === "unresolved")
   ) {
     return false;
   }
+  cancelIdleWakeContinuation(state.session.id);
   const scheduled = item.kind === "schedule";
   applyPermissionMode(state.session, scheduled ? "fullAccess" : (item.permissionMode ?? "plan"));
   state.persisted = false;
@@ -892,9 +958,14 @@ export function beginPrompt(state: DashboardActiveSessionState, item: DashboardQ
   state.interrupting = false;
   state.status = "running";
   state.currentPrompt = String(item.prompt ?? "");
+  state.currentQuickMode = item.quickMode === true;
+  state.currentUserRecorded = false;
   state.currentTurnId = eventId("turn");
   state.currentAttachmentBytes = imageAttachmentBytes(item.attachments ?? []);
   state.currentTranscriptStart = activeTranscriptMessages(state).length;
+  state.currentStableTranscript = activeTranscriptMessages(state).slice();
+  state.currentTranscriptArchiveEnd = state.session.transcriptArchive.totalMessages + state.session.transcriptArchive.pendingMessages.length;
+  state.currentTranscriptVisibleTotal = state.session.transcriptArchive.totalVisibleMessages ?? undefined;
   state.currentPermissionMode = scheduled ? "fullAccess" : (item.permissionMode ?? "plan");
   state.unattendedSchedule = scheduled;
   state.turnChangeStats = emptyChangeStats();
@@ -923,7 +994,7 @@ export function beginPrompt(state: DashboardActiveSessionState, item: DashboardQ
     at: new Date().toISOString()
   });
   runTurnInBackground(state, item, env);
-  scheduleDashboardSessionTitle(state, item);
+  if (!item.quickMode) scheduleDashboardSessionTitle(state, item);
   return true;
 }
 
@@ -937,6 +1008,7 @@ export function runTurnInBackground(state: DashboardActiveSessionState, item: Da
     try {
       const result = await state.runTurn(state.session, {
         prompt: String(item.prompt ?? ""),
+        quickMode: item.quickMode,
         displayPrompt: String(displayPromptForQueueItem(item) ?? ""),
         attachments: item.attachments,
         env,
@@ -944,6 +1016,9 @@ export function runTurnInBackground(state: DashboardActiveSessionState, item: Da
         signal: controller?.signal,
         hooksTrusted: state.hooksTrusted,
         approvalCallback: (request: Record<string, unknown>) => askApproval(state, request),
+        onUserMessageCheckpointed: () => {
+          if (ownsTurn(state, controller, turnId)) state.currentUserRecorded = true;
+        },
         userInputCallback: async (request: Record<string, unknown>) => {
           const answered = await askQuestion(state, request);
           return isPlainObject(answered) ? answered : { answer: String(answered ?? "") };
@@ -962,6 +1037,7 @@ export function runTurnInBackground(state: DashboardActiveSessionState, item: Da
               turnId?: string;
               sessionStatus?: unknown;
               text?: unknown;
+              sourceAppendix?: string;
               changeStats?: unknown;
               turnChangeStats?: unknown;
             };
@@ -969,6 +1045,9 @@ export function runTurnInBackground(state: DashboardActiveSessionState, item: Da
             mappedEvent.sessionStatus = sessionStatusSummary(state.session);
             if (mappedEvent.type === "assistant_final") {
               mappedEvent.text = stripGoalStatusMarkers(String(mappedEvent.text ?? ""));
+              if (mappedEvent.sourceAppendix) {
+                mappedEvent.sourceAppendix = stripGoalStatusMarkers(mappedEvent.sourceAppendix);
+              }
             }
             if (currentTurn && mappedEvent.type === "activity" && mappedEvent.changeStats) {
               if (mappedEvent.turnChangeStats) {
@@ -991,8 +1070,8 @@ export function runTurnInBackground(state: DashboardActiveSessionState, item: Da
           }
           if (currentTurn && event.type === "tool_finish") {
             const name = String(event.name ?? "");
+            publishSessionArtifacts(state);
             if (["write_file", "edit_file", "powershell", "bash"].includes(name)) {
-              publishSessionArtifacts(state);
               if (state.session.goal?.enabled) {
                 state.session.goal.hasWrites = true;
               }
@@ -1003,6 +1082,9 @@ export function runTurnInBackground(state: DashboardActiveSessionState, item: Da
           }
           if (event.type === "subagent_group_wakeup") {
             await queueBackgroundWakePrompt(state, event, env);
+          }
+          if (event.type === "subagent_handoff_injected") {
+            scheduleBackgroundSubagentSnapshot(state);
           }
         }
       });
@@ -1025,7 +1107,7 @@ export function runTurnInBackground(state: DashboardActiveSessionState, item: Da
         type: "files_updated",
         id: eventId("files"),
         turnId: state.currentTurnId,
-        files: rememberSessionArtifactFingerprint(state, collectSessionFiles(state.session, state.finalOutput)),
+        files: rememberSessionArtifactFingerprint(state, collectSessionFiles(state.session, terminalStatus === "completed" ? state.finalOutput : "")),
         sessionStatus: sessionStatusSummary(state.session),
         changeStats: { ...state.turnChangeStats },
         at: new Date().toISOString()
@@ -1059,6 +1141,7 @@ export function runTurnInBackground(state: DashboardActiveSessionState, item: Da
       }
       await persistVisibleInterruptedDraft(state, turnId, env);
       state.currentPrompt = "";
+      state.currentQuickMode = false;
       state.currentAttachmentBytes = 0;
       const pendingMutation = state.session.pendingModelSelectionMutation;
       if (isPlainObject(pendingMutation) && isPlainObject(pendingMutation.resolution) && isPlainObject(pendingMutation.config)) {
@@ -1071,18 +1154,20 @@ export function runTurnInBackground(state: DashboardActiveSessionState, item: Da
       updateGoalAfterTurn(state, state.status);
       maybeEnqueueGoalContinue(state, { wasQuarantined });
       let canStartNext = false;
-      if (!wasQuarantined && !state.disposed && state.queuedPrompts.length > 0) {
+      // A permission-paused head must survive even a failed model/config reload.
+      if (!wasQuarantined && !state.disposed && state.queuedPrompts.length > 0
+        && !state.queuedPrompts[0]?.requiresPermissionConfirmation) {
         canStartNext = await prepareDashboardSessionForQueuedTurn(state, env);
       }
       state.running = false;
       const next = canStartNext ? takeNextQueueItem(state) : null;
-      if (next && state.session.goal?.enabled) {
-        next.permissionMode = "fullAccess";
-      }
+      if (next) elevateQueueItemForGoal(state, next);
       let startedNext = false;
       if (next) {
         appendQueueUpdated(state);
         startedNext = beginPrompt(state, next, env);
+      } else if (!state.disposed && hasPendingWakeHandoffs(state.session.id)) {
+        scheduleDashboardIdleWake(state, env);
       }
       if (state.session.goal?.enabled) {
         await persistGoalSnapshot(state);
@@ -1103,6 +1188,9 @@ export function runTurnInBackground(state: DashboardActiveSessionState, item: Da
           at: new Date().toISOString()
         });
         state.currentTurnId = "";
+        state.currentStableTranscript = undefined;
+        state.currentTranscriptArchiveEnd = undefined;
+        state.currentTranscriptVisibleTotal = undefined;
         state.currentTranscriptStart = activeTranscriptMessages(state).length;
         state.turnEnv = null;
       }
@@ -1138,7 +1226,7 @@ async function persistVisibleInterruptedDraft(state: DashboardActiveSessionState
   if (!text.trim()) {
     return;
   }
-  const prompt = String(state.currentPrompt ?? "");
+  const prompt = state.currentUserRecorded ? "" : String(state.currentPrompt ?? "");
   appendInterruptedDraftMessages(
     state.session,
     prompt,
@@ -1153,6 +1241,7 @@ async function persistVisibleInterruptedDraft(state: DashboardActiveSessionState
     state.persisted = false;
   }
 }
+
 
 export function isCurrentTurn(state: DashboardActiveSessionState, controller: unknown, turnId: unknown) {
   return ownsTurn(state, controller, turnId) && state.quarantinedTurnId !== turnId && !state.disposed;
@@ -1289,12 +1378,14 @@ export function publicQueueItem(item: DashboardQueueItem) {
   return {
     id: item.id,
     kind: item.kind,
+    ...(item.quickMode ? { quickMode: true } : {}),
     preview: previewText([
       item.title || (item.kind === "guide" ? item.guidance : item.kind === GOAL_CONTINUE_KIND ? "Goal 续跑" : item.prompt),
       attachments.length > 0 ? `${attachments.length} 个附件` : ""
     ].filter(Boolean).join(" · ")),
     attachments,
     permissionMode: item.permissionMode,
+    ...(item.requiresPermissionConfirmation ? { requiresPermissionConfirmation: true } : {}),
     at: item.at
   };
 }

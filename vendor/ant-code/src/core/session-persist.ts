@@ -177,6 +177,9 @@ export function normalizeClientSurfaceValue(value: unknown) {
 export async function appendSessionMessages(session: AgentSession, data: import("../model-gateway/protocol.ts").NormalizedGatewayResponse, fallbackText: string, options: {
   thinking?: unknown;
   thinkingProcess?: unknown;
+  processItems?: unknown;
+  sourceAppendix?: string;
+  turnCreatedFiles?: string[];
   turnMessages?: SessionMessage[];
   transcriptMessages?: SessionMessage[];
   modelContextMessages?: SessionMessage[];
@@ -201,7 +204,9 @@ export async function appendSessionMessages(session: AgentSession, data: import(
 
   const transcriptAssistant: SessionMessage = {
     role: "assistant",
-    content: modelContent.length > 0 ? modelContent : [{ type: "text", text: fallbackText }]
+    content: modelContent.length > 0 ? modelContent : [{ type: "text", text: fallbackText }],
+    ...(options.sourceAppendix ? { sourceAppendix: options.sourceAppendix } : {}),
+    ...(options.turnCreatedFiles?.length ? { turnCreatedFiles: options.turnCreatedFiles } : {})
   };
   if (thinking) {
     transcriptAssistant.thinking = thinking;
@@ -210,10 +215,12 @@ export async function appendSessionMessages(session: AgentSession, data: import(
   const turnMessages = Array.isArray(options.turnMessages) ? options.turnMessages : [];
   const transcriptMessages = Array.isArray(options.transcriptMessages) ? options.transcriptMessages : turnMessages;
   const thinkingProcessText = String(options.thinkingProcess ?? "").trim();
-  const thinkingProcessMessage: SessionMessage[] = thinkingProcessText
+  const processItems = visibleProcessItems(options.processItems);
+  const thinkingProcessMessage: SessionMessage[] = thinkingProcessText || processItems.length > 0
     ? [{
         role: "assistant",
         thinkingProcess: true,
+        ...(processItems.length > 0 ? { processItems } : {}),
         content: [{ type: "text", text: thinkingProcessText }]
       }]
     : [];
@@ -322,11 +329,11 @@ export async function persistSessionMetadata(store: ReturnType<typeof createSess
   metadata.status = status;
   if (VISIBLE_FAILED_TURN_STATUSES.has(String(status ?? "").trim().toLowerCase())) {
     ensureVisibleFailedTurnTranscript(session, {
-      prompt: metadata.prompt,
+      prompt: options.userMessageRecorded ? undefined : metadata.prompt,
       output
     });
   }
-  metadata.finishedAt = new Date().toISOString();
+  metadata.finishedAt = status === "running" ? null : new Date().toISOString();
   metadata.outputBytes = Buffer.byteLength(output, "utf8");
   const usage = normalizeProviderUsageAggregate(session.usage);
   metadata.usage = usage;
@@ -348,6 +355,8 @@ export async function persistSessionMetadata(store: ReturnType<typeof createSess
   Object.assign(metadata, committed.metadata);
   const metadataPath = committed.metadataPath;
   metadata.metadataPath = metadataPath;
+  // A tool checkpoint is a live snapshot, not the end of a turn.
+  if (status === "running") return;
   await runHooks({
     config: session.config,
     cwd: session.cwd,
@@ -582,6 +591,15 @@ export async function commitSessionSnapshot(store: ReturnType<typeof createSessi
       ...currentMetadata,
       ...metadataUpdates,
       ...sessionModelMetadata(session),
+      // Goal controls share this file lock with Dashboard stop commits. A turn
+      // may have captured metadataUpdates before waiting behind such a commit;
+      // re-read the live controls here, not from that pre-lock snapshot.
+      goal: serializeSessionGoal(session.goal),
+      permissionMode: session.permissionMode,
+      fullAccess: session.fullAccess,
+      readonly: session.readonly,
+      allowWrite: session.allowWrite,
+      allowCommand: session.allowCommand,
       transcript: {
         ...(currentMetadata.transcript ?? {}),
         ...(metadataUpdates.transcript ?? {}),
@@ -768,6 +786,29 @@ export function cloneTranscriptContent(content: unknown) {
 }
 
 
+export function visibleProcessItems(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  const items: Array<{ kind: "draft" | "tool"; title: string; text: string; status?: string }> = [];
+  for (const entry of value) {
+    if (!isPlainObject(entry)) continue;
+    const kind = entry.kind === "tool" ? "tool" : entry.kind === "draft" ? "draft" : "";
+    if (kind !== "draft" && kind !== "tool") continue;
+    const title = redactPersistedText(String(entry.title ?? "")).trim();
+    const text = redactPersistedText(String(entry.text ?? "")).trim();
+    if (!title && !text) continue;
+    const status = kind === "tool" ? String(entry.status ?? "").trim() : "";
+    items.push({
+      kind,
+      title: title || (kind === "tool" ? "工具" : "思考"),
+      text,
+      ...(status === "completed" || status === "failed" || status === "blocked" || status === "running"
+        ? { status }
+        : {})
+    });
+  }
+  return items;
+}
+
 export function persistableMessage(message: unknown, options: Record<string, unknown> = {}) {
   if (!isPlainObject(message)) {
     return null;
@@ -786,8 +827,40 @@ export function persistableMessage(message: unknown, options: Record<string, unk
   if (message.interruptedDraft === true) {
     persisted.interruptedDraft = true;
   }
+  if (role === "assistant" && typeof message.sourceAppendix === "string" && message.sourceAppendix) {
+    persisted.sourceAppendix = persistableContent(message.sourceAppendix, {
+      sanitizeAssistantText: true,
+      stripGoalStatus: options.stripGoalStatus === true
+    }) as string;
+  }
+  if (role === "assistant" && Array.isArray(message.turnCreatedFiles)) {
+    const files = message.turnCreatedFiles.filter((file): file is string => typeof file === "string")
+      .map(redactPersistedText).filter(Boolean);
+    if (files.length) persisted.turnCreatedFiles = files;
+  }
   if (message.thinkingProcess === true) {
     persisted.thinkingProcess = true;
+    const processItems = visibleProcessItems(message.processItems);
+    if (processItems.length > 0) {
+      persisted.processItems = processItems;
+    }
+  }
+  if (message.toolActivity === true) {
+    persisted.toolActivity = true;
+    if (typeof message.toolStatus === "string" && message.toolStatus) {
+      persisted.toolStatus = message.toolStatus;
+    }
+    const toolName = message.toolName ?? message.name;
+    if (typeof toolName === "string" && toolName) {
+      persisted.name = toolName;
+    }
+    if (typeof message.toolCallId === "string" && message.toolCallId) {
+      persisted.toolCallId = message.toolCallId;
+    }
+    const detail = typeof message.toolDetail === "string" ? message.toolDetail.trim() : "";
+    if (detail) {
+      persisted.toolDetail = detail;
+    }
   }
   const thinking = options.includeThinking === false ? null : role === "assistant" ? persistableThinking(message.thinking) : null;
   if (thinking) {

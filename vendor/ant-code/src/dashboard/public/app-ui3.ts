@@ -1,10 +1,10 @@
 import { adoptPromptRailEntries, closePromptRailResponse, notePromptRailResponse, registerPromptTurn, syncPromptRailActive } from "./prompt-rail.ts";
-import { renderMarkdown } from "./markdown.ts";
+import { parseMarkdownBlocks, renderMarkdown } from "./markdown.ts";
 import { hydrateRichContent } from "./rich-renderers.ts";
 import { visibleTranscriptRole } from "./transcript.ts";
 import { MANUAL_AGENT_MODEL_VALUE, state, els, MODE_DESCRIPTIONS, LOCAL_FILE_EXTENSIONS, FILE_REFERENCE_PATTERN, TRANSCRIPT_DOM_LIMIT, EVENT_STALE_AFTER_MS, EVENT_CONNECT_TIMEOUT_MS, EVENT_RECONNECT_MAX_ATTEMPTS, DASHBOARD_REQUEST_TIMEOUT_MS, DASHBOARD_API_VERSION, DASHBOARD_LIFECYCLE_TIMEOUT_MS, DASHBOARD_SHUTDOWN_TIMEOUT_MS, DASHBOARD_INTERRUPT_TIMEOUT_MS, MAX_IMAGE_ATTACHMENTS, MAX_IMAGE_ATTACHMENT_BYTES, CURRENT_SESSION_STORAGE_KEY, DASHBOARD_CLIENT_STORAGE_KEY, PREVIEW_WIDTH_STORAGE_KEY, PREVIEW_WIDTH_DEFAULT, PREVIEW_WIDTH_MIN, PREVIEW_WIDTH_MAX, PREVIEW_WORKSPACE_MIN , emptySessionStatus, emptyBackgroundSubagent } from "./app-core.ts";
 import type { DashboardConfigSource, DashboardReasoningEffort, DashboardTurnChangeStats, DashboardScopedDefaultSelection, DashboardVisionAgent, DashboardReasoningDiscovery, DashboardReasoningCapabilityCandidate, DashboardGatewayProbeModel, DashboardGatewayProbeResult, DashboardLifecycleActivity, DashboardSettings, DashboardFile, DashboardTableSheet, DashboardTablePreview, DashboardLightboxItem, DashboardQuestionChoice, DashboardPendingQuestion, DashboardApproval, DashboardGatewayTransport, DashboardScopedRequest, DashboardFetchOptions, DashboardModelSource, DashboardSessionStatus, DashboardApiResult, DashboardActivity, DashboardModelOption, DashboardGatewayProfile, DashboardGatewayConfig, DashboardModelSelection, DashboardPendingGuide, DashboardStreamEvent, DashboardUiState , DashboardSessionSummary } from "./app-core.ts";
-import { eventTargetOf, eventElement, isPlainObject, modelSourceOf, errorMessageOf, init, bootstrapDashboard, observeRunStatus, updateRunStatusTone, bindEvents, normalizedResponsiveView, composerHeightFor, previewWidthBounds, clampedPreviewWidth, permissionIndexForKey, focusTrapTarget, shouldFollowTranscript, scheduleAnimationFrameOnce, cancelScheduledAnimationFrame, appendPlainDraftDelta, renderFinalAssistantBody, selectTranscriptNodesToRemove, responsiveLayoutMode, restorePreviewWidth, setPreviewWidth, syncPreviewResizeHandle, beginPreviewResize, updatePreviewResize, finishPreviewResize, handlePreviewResizeKeydown, setResponsiveView, syncResponsiveNavigation, setResponsiveSurfaceInert, handleResponsiveFileNavigation, syncVisualViewport, resizePromptInput, handlePermissionModeKeydown, requestPermissionMode, defaultGoalMaxAutoContinues, emptyGoalSnapshot, applyGoalSnapshot, renderGoalControls, renderGoalStatusBar, requestGoalMode, showGoalConfirm, hideGoalConfirm, showGoalTextPanel, hideGoalTextPanel, enableGoalWithObjective, submitGoalAction, adoptGoalRunResult, showPermissionConfirm, hidePermissionConfirm, updateContextActions, announceStatus, modalFocusableElements, activateModal, collectModalBackground, focusModalInitialTarget, deactivateModal, restoreModalAttribute, handleGlobalKeydown, closeActiveModal, loadTrust, loadSessions, restoreInitialSession, latestBackgroundSessionId, initialSessionId, rememberCurrentSession, renderSessions, sessionMeta, sessionStatusView, toggleSidebar, setSidebarCollapsed, sessionsNeedRefresh, scheduleSessionsRefresh, handleSessionAction, openSession, restoreBackgroundSnapshot, deleteSession, setSessionsRefreshState, copySessionId, newTask, rememberNewTaskModelState, restoreNewTaskModelState, refreshNewTaskModelState, addAttachmentFiles, readImageAttachment, renderAttachmentStrip, attachmentPayload, clearAttachments, sendPrompt, stableTurnRequest, dashboardRequestId, dashboardClientId, statusUrl, interruptTurn, guideTurn, cancelQueuedTurn, renderTranscriptWindowMarker, captureTranscriptViewportAnchor, restoreTranscriptViewportAnchor, transcriptNodeTop, restoreTranscriptNodeAnchor, resetTranscriptWindow, appendAssistantDraft, scheduleDraftRender, renderAssistantDraft, appendActivity, appendContextBoundary, contextBoundaryText, handleActivity, isRecoverableToolFailure, isBackgroundSubagentActivity, handleBackgroundSubagentActivity, clearBackgroundSubagentStatus, reconcileBackgroundSubagentSnapshot, backgroundSubagentDisplayStatus, backgroundSubagentVisible, updateLiveActivity, removeLiveActivity, setLiveTitle, toggleLiveStatusDetails, updateLiveStatus, liveStatusTitle, primaryLiveActivity, gatewayRetryChipText, renderBackgroundSubagentStatus, backgroundSubagentCompactLabel, backgroundSubagentTitle, backgroundSubagentMeta, backgroundSubagentCancellable, resetLiveStatus, backgroundSubagentCounts, idleRunStatus, applyIdleRunStatus, updateRunStatusForBackground, updateSessionStatus, updateTurnChangeStats, resetTurnChangeStats, normalizeChangeStats, renderComposerStatus, modelStatusHtml, unresolvedModelStatusHtml, handleModelStatusActivate, handleModelStatusKeydown, toggleModelPanel, hideModelPanel, showSettingsWorkspace, refreshSettingsConfiguration, hideSettingsWorkspace, showModelConfigPanel, hideModelConfigPanel, renderModelPanel, modelCapabilityLabels, handleModelPanelClick, handleModelPanelChange, renderSettingsView, syncSettingsRail, modelSettingsHtml, transcriptSettingsHtml, transcriptRetentionOptionsHtml, networkSettingsHtml, networkModeOptionHtml, agentSettingsHtml, reliabilitySettingsHtml, settingsSectionHeading, settingsToggleHtml, managedFieldHtml, settingsDisabled, settingsFormActions, settingsFeedbackHtml, settingsGatewayProfileHtml, gatewayProfileReadonlyLabel, providerModelKey, scopedDefaultModelLabel, settingsModelHtml, handleSettingsRailClick, initializeSettingsFormTracking, handleSettingsFormChange, settingsControlValue, changedSettingsFields, canonicalSettingsField, setSettingsFormSaving, renderSettingsFeedbackInPlace, saveSettingsConfig, handleSettingsClick, protocolDisplayName, agentModelPickerHtml, renderModelConfigPanel, handleModelConfigPanelClick, handleModelConfigInput, handleModelConfigChange, markModelConfigCredentialChanged, markModelConfigEndpointChanged, handleModelConfigModelIdChanged, markReasoningCapabilityManual, clearReasoningCapabilityControls, syncGatewayUrlHint, gatewayUrlPlaceholder, gatewayUrlHint, syncReasoningDefaultOptions, probeGateway, isCurrentModelConfigRequest, currentGatewayProbeResult, currentGatewayCatalogModels, modelConfigGatewayProfile, modelConfigEndpointChanged, modelConfigAgentModelsSnapshot, initializeAgentModelPickerSnapshot, syncAgentModelPickersForEndpoint, uniqueAgentModelCandidates, appendAgentModelOptions, renderAgentModelPickers, updateAgentModelPickerManualStatus, handleAgentModelSelection, renderGatewayProbeResult, applyProbedModel, applyGatewayDiscoveredModel, applySuggestedGatewayUrl, gatewayCredentialAction, normalizeGatewayProbeModels, normalizeReasoningDiscovery, reasoningCapabilityCandidate, applyReasoningCapabilityCandidate, ensureReasoningEffortOptions, applyPendingReasoningCapabilities, reasoningCapabilityIsActionable, renderReasoningCapabilityStatus, reasoningCapabilityStatusText, reasoningDiscoveryStatusText, probeModelCapabilities, setFormControlsSaving, setModelConfigFormSaving, renderModelConfigFailure, clearModelConfigFailure, manualAgentModelIds, saveModelConfig, saveDefaultModelSelection, switchModel, handleReasoningEffortChange, switchReasoningEffort, deleteGatewayProfile, deleteModel, updateConfigRevisions, normalizeScopedDefaultSelection, configScope, configMutationMetadata, isConfigRevisionConflict, configRevisionConflictMessage, refreshConfigRevisionsAfterConflict, normalizeGatewayConfig, normalizeDashboardSettings, mergeGatewayConfig, normalizeGatewayProfiles, normalizeConfigSource, normalizeModels, normalizeModelSource, normalizeReasoningEfforts, normalizedReasoningEffort, isDisabledReasoningEffort, configuredReasoningEffort, reasoningEffortFallbackLabel, localizedReasoningEffortLabel, reasoningEffortCatalog, reasoningEffortLabel, resolveAtomicModelSelection, currentModelSelection, currentSessionNeedsModelSelection, currentGatewayProfile, gatewayProfileById, settingsInspectedGatewayProfile, modelSourceLabel, markCurrentModel, currentModelInfo, modelDisplayName, normalizeAgentModelTiers, normalizeVisionAgent, firstVisionModelId, hasAgentModelTiers, agentModelTiersSummary, gatewaySummary, modelSaveTargetLabel, gatewaySourceNote, environmentGatewayDefaultNote, sourceBadge, sourceLabel, formatContextUsage, firstFiniteNumber, formatTokenCount, trimNumber, nonNegativeInteger, collapseCompletedActivities, clearAssistantDrafts, collapseAssistantDrafts, keepInterruptedAssistantDrafts, createInterruptedDraftNode, isInterruptedDraftMessage, isThinkingProcessMessage, createThinkingProcessNode, isMeaningfulCompletedActivity, isDuplicateDraftText, normalizeComparableText, showApproval, resolveApproval, hideApproval, clearPermissionWaitActivity, showQuestion, revealInteractionPanel, renderQuestionPanel, reviewQuestionConversation, returnToQuestion, activateQuestionReviewBackground, deactivateQuestionReviewBackground, questionChoiceButton, toggleQuestionChoice, submitQuestion, cancelQuestion, finishQuestionSubmission, hideQuestion, showTrustPanel, renderTrustPanel, confirmTrust, renderQueuePanel, renderQueueItem, setPendingGuide, clearPendingGuide, syncPendingGuideFromQueue, renderGuideFeedback, guideCopy, guideSource, guideTurnFromQueue, guideButtonText, guideButtonDisabled, guideButtonVisible, syncGuideButton, shouldKeepGuideFeedback, isInterruptError, updateSendButton, showContextConfirm, hideContextConfirm, runContextAction, contextActionRequestOptions, contextSummaryLine, compactResultLine, rememberQuestionDraft, questionResolutionText, showShutdownPanel, hideShutdownPanel, shutdownDashboard, lockClosedDashboard, normalizeLifecycleActivity, shutdownRequestBody, shutdownResultIsClosed, lifecycleActivitySummary, renderShutdownActivity, renderFiles, applySessionFiles, currentImageFiles, openFile, renderOfficePreview, officePreviewMeta, officePreviewBodyHtml, renderTablePreview, normalizeTablePreview, tablePreviewMeta, renderCompactTableHtml, renderExpandedTableHtml, renderTableHtml, tableTruncationNote, maxVisibleColumns, columnLabel, renderSheetPreviewHtml, renderSheetCellHtml, resetPreview, fencedDataForFile, dataLanguageForExtension, showImageLightbox, showTableLightbox, renderLightboxImage, bindTableLightboxControls, moveLightbox, hideLightbox, setPermissionMode, clearTranscript, cancelTranscriptAnimationFrames, clearAssistantDraftTimers, hideEmptyState, showError, showNotice, renderBootstrapLoading, renderBootstrapFailure, dashboardPayloadError, bootstrapFailurePresentation, clearBootstrapStatus, scrollTranscript, isTranscriptNearBottom, syncTranscriptFollowState, followTranscript, updateTranscriptJump, beginScopedRequest, isCurrentScopedRequest, finishScopedRequest, cancelScopedRequest, isAbortError, getJson, postJson, deleteJson, dashboardFetch, responseJson, dashboardJsonHeaders, dashboardCsrfToken, messageText, messageDisplayText, userMessageDisplayText, userTranscriptDisplayText, transcriptMessageAttachments, normalizeAttachmentMetadata, imageAttachmentLine, renderMessageText, renderLinkedText, bindRichContent, linkifyFileTextNodes, replaceFileReferences, isLikelyLocalFileReference, resolveDisplayFilePath, normalizeFileReferencePath, parentDirectory, filePreviewUrl, rawFileUrl, apiFileUrl, imagePreviewUrl, isSafeInlineBitmapUrl, normalizeRelativePath, isWorkspaceRelativeToBase, copyCodeBlock, previewText, formatNumber, formatBytes, escapeHtml, escapeAttribute, formatTime, formatRelativeTime } from "./app-barrel.ts";
+import { eventTargetOf, eventElement, isPlainObject, modelSourceOf, errorMessageOf, init, bootstrapDashboard, observeRunStatus, updateRunStatusTone, bindEvents, normalizedResponsiveView, composerHeightFor, previewWidthBounds, clampedPreviewWidth, permissionIndexForKey, focusTrapTarget, shouldFollowTranscript, scheduleAnimationFrameOnce, cancelScheduledAnimationFrame, appendPlainDraftDelta, renderFinalAssistantBody, selectTranscriptNodesToRemove, responsiveLayoutMode, restorePreviewWidth, setPreviewWidth, syncPreviewResizeHandle, beginPreviewResize, updatePreviewResize, finishPreviewResize, handlePreviewResizeKeydown, setResponsiveView, syncResponsiveNavigation, setResponsiveSurfaceInert, handleResponsiveFileNavigation, syncVisualViewport, resizePromptInput, handlePermissionModeKeydown, requestPermissionMode, defaultGoalMaxAutoContinues, emptyGoalSnapshot, applyGoalSnapshot, renderGoalControls, renderGoalStatusBar, requestGoalMode, showGoalConfirm, hideGoalConfirm, showGoalTextPanel, hideGoalTextPanel, enableGoalWithObjective, submitGoalAction, adoptGoalRunResult, showPermissionConfirm, hidePermissionConfirm, updateContextActions, announceStatus, modalFocusableElements, activateModal, collectModalBackground, focusModalInitialTarget, deactivateModal, restoreModalAttribute, handleGlobalKeydown, closeActiveModal, loadTrust, loadSessions, restoreInitialSession, latestBackgroundSessionId, initialSessionId, rememberCurrentSession, renderSessions, sessionMeta, sessionStatusView, toggleSidebar, setSidebarCollapsed, sessionsNeedRefresh, scheduleSessionsRefresh, handleSessionAction, openSession, restoreBackgroundSnapshot, deleteSession, setSessionsRefreshState, copySessionId, newTask, rememberNewTaskModelState, restoreNewTaskModelState, refreshNewTaskModelState, addAttachmentFiles, readImageAttachment, renderAttachmentStrip, attachmentPayload, clearAttachments, sendPrompt, stableTurnRequest, dashboardRequestId, dashboardClientId, statusUrl, interruptTurn, guideTurn, cancelQueuedTurn, renderTranscriptWindowMarker, captureTranscriptViewportAnchor, restoreTranscriptViewportAnchor, transcriptNodeTop, restoreTranscriptNodeAnchor, resetTranscriptWindow, appendAssistantDraft, scheduleDraftRender, renderAssistantDraft, appendActivity, createActivityCardNode, appendContextBoundary, contextBoundaryText, handleActivity, isRecoverableToolFailure, isBackgroundSubagentActivity, handleBackgroundSubagentActivity, clearBackgroundSubagentStatus, reconcileBackgroundSubagentSnapshot, backgroundSubagentDisplayStatus, backgroundSubagentVisible, updateLiveActivity, removeLiveActivity, setLiveTitle, toggleLiveStatusDetails, updateLiveStatus, liveStatusTitle, primaryLiveActivity, gatewayRetryChipText, renderBackgroundSubagentStatus, backgroundSubagentCompactLabel, backgroundSubagentTitle, backgroundSubagentMeta, backgroundSubagentCancellable, resetLiveStatus, backgroundSubagentCounts, idleRunStatus, applyIdleRunStatus, updateRunStatusForBackground, updateSessionStatus, updateTurnChangeStats, resetTurnChangeStats, normalizeChangeStats, renderComposerStatus, modelStatusHtml, unresolvedModelStatusHtml, handleModelStatusActivate, handleModelStatusKeydown, toggleModelPanel, hideModelPanel, showSettingsWorkspace, refreshSettingsConfiguration, hideSettingsWorkspace, showModelConfigPanel, hideModelConfigPanel, renderModelPanel, modelCapabilityLabels, handleModelPanelClick, handleModelPanelChange, renderSettingsView, syncSettingsRail, modelSettingsHtml, transcriptSettingsHtml, transcriptRetentionOptionsHtml, networkSettingsHtml, networkModeOptionHtml, agentSettingsHtml, reliabilitySettingsHtml, settingsSectionHeading, settingsToggleHtml, managedFieldHtml, settingsDisabled, settingsFormActions, settingsFeedbackHtml, settingsGatewayProfileHtml, gatewayProfileReadonlyLabel, providerModelKey, scopedDefaultModelLabel, settingsModelHtml, handleSettingsRailClick, initializeSettingsFormTracking, handleSettingsFormChange, settingsControlValue, changedSettingsFields, canonicalSettingsField, setSettingsFormSaving, renderSettingsFeedbackInPlace, saveSettingsConfig, handleSettingsClick, protocolDisplayName, agentModelPickerHtml, renderModelConfigPanel, handleModelConfigPanelClick, handleModelConfigInput, handleModelConfigChange, markModelConfigCredentialChanged, markModelConfigEndpointChanged, handleModelConfigModelIdChanged, markReasoningCapabilityManual, clearReasoningCapabilityControls, syncGatewayUrlHint, gatewayUrlPlaceholder, gatewayUrlHint, syncReasoningDefaultOptions, probeGateway, isCurrentModelConfigRequest, currentGatewayProbeResult, currentGatewayCatalogModels, modelConfigGatewayProfile, modelConfigEndpointChanged, modelConfigAgentModelsSnapshot, initializeAgentModelPickerSnapshot, syncAgentModelPickersForEndpoint, uniqueAgentModelCandidates, appendAgentModelOptions, renderAgentModelPickers, updateAgentModelPickerManualStatus, handleAgentModelSelection, renderGatewayProbeResult, applyProbedModel, applyGatewayDiscoveredModel, applySuggestedGatewayUrl, gatewayCredentialAction, normalizeGatewayProbeModels, normalizeReasoningDiscovery, reasoningCapabilityCandidate, applyReasoningCapabilityCandidate, ensureReasoningEffortOptions, applyPendingReasoningCapabilities, reasoningCapabilityIsActionable, renderReasoningCapabilityStatus, reasoningCapabilityStatusText, reasoningDiscoveryStatusText, probeModelCapabilities, setFormControlsSaving, setModelConfigFormSaving, renderModelConfigFailure, clearModelConfigFailure, manualAgentModelIds, saveModelConfig, saveDefaultModelSelection, switchModel, handleReasoningEffortChange, switchReasoningEffort, deleteGatewayProfile, deleteModel, updateConfigRevisions, normalizeScopedDefaultSelection, configScope, configMutationMetadata, isConfigRevisionConflict, configRevisionConflictMessage, refreshConfigRevisionsAfterConflict, normalizeGatewayConfig, normalizeDashboardSettings, mergeGatewayConfig, normalizeGatewayProfiles, normalizeConfigSource, normalizeModels, normalizeModelSource, normalizeReasoningEfforts, normalizedReasoningEffort, isDisabledReasoningEffort, configuredReasoningEffort, reasoningEffortFallbackLabel, localizedReasoningEffortLabel, reasoningEffortCatalog, reasoningEffortLabel, resolveAtomicModelSelection, currentModelSelection, currentSessionNeedsModelSelection, currentGatewayProfile, gatewayProfileById, settingsInspectedGatewayProfile, modelSourceLabel, markCurrentModel, currentModelInfo, modelDisplayName, normalizeAgentModelTiers, normalizeVisionAgent, firstVisionModelId, hasAgentModelTiers, agentModelTiersSummary, gatewaySummary, modelSaveTargetLabel, gatewaySourceNote, environmentGatewayDefaultNote, sourceBadge, sourceLabel, formatContextUsage, firstFiniteNumber, formatTokenCount, trimNumber, nonNegativeInteger, collapseCompletedActivities, clearAssistantDrafts, collapseAssistantDrafts, keepInterruptedAssistantDrafts, createInterruptedDraftNode, isInterruptedDraftMessage, isThinkingProcessMessage, createThinkingProcessNode, toolActivityCoveredByProcess, precedingToolActivities, followingAssistantText, isMeaningfulCompletedActivity, isDuplicateDraftText, normalizeComparableText, showApproval, resolveApproval, hideApproval, clearPermissionWaitActivity, showQuestion, revealInteractionPanel, renderQuestionPanel, reviewQuestionConversation, returnToQuestion, activateQuestionReviewBackground, deactivateQuestionReviewBackground, questionChoiceButton, toggleQuestionChoice, submitQuestion, cancelQuestion, finishQuestionSubmission, hideQuestion, showTrustPanel, renderTrustPanel, confirmTrust, renderQueuePanel, renderQueueItem, setPendingGuide, clearPendingGuide, syncPendingGuideFromQueue, renderGuideFeedback, guideCopy, guideSource, guideTurnFromQueue, guideButtonText, guideButtonDisabled, guideButtonVisible, syncGuideButton, shouldKeepGuideFeedback, isInterruptError, updateSendButton, showContextConfirm, hideContextConfirm, runContextAction, contextActionRequestOptions, contextSummaryLine, compactResultLine, rememberQuestionDraft, questionResolutionText, showShutdownPanel, hideShutdownPanel, shutdownDashboard, lockClosedDashboard, normalizeLifecycleActivity, shutdownRequestBody, shutdownResultIsClosed, lifecycleActivitySummary, renderShutdownActivity, renderFiles, applySessionFiles, currentImageFiles, openFile, renderOfficePreview, officePreviewMeta, officePreviewBodyHtml, renderTablePreview, normalizeTablePreview, tablePreviewMeta, renderCompactTableHtml, renderExpandedTableHtml, renderTableHtml, tableTruncationNote, maxVisibleColumns, columnLabel, renderSheetPreviewHtml, renderSheetCellHtml, resetPreview, fencedDataForFile, dataLanguageForExtension, showImageLightbox, showTableLightbox, renderLightboxImage, bindTableLightboxControls, moveLightbox, hideLightbox, setPermissionMode, clearTranscript, cancelTranscriptAnimationFrames, clearAssistantDraftTimers, hideEmptyState, showError, showNotice, renderBootstrapLoading, renderBootstrapFailure, dashboardPayloadError, bootstrapFailurePresentation, clearBootstrapStatus, scrollTranscript, isTranscriptNearBottom, syncTranscriptFollowState, followTranscript, updateTranscriptJump, beginScopedRequest, isCurrentScopedRequest, finishScopedRequest, cancelScopedRequest, isAbortError, getJson, postJson, deleteJson, dashboardFetch, responseJson, dashboardJsonHeaders, dashboardCsrfToken, messageText, messageDisplayText, userMessageDisplayText, userTranscriptDisplayText, transcriptMessageAttachments, normalizeAttachmentMetadata, imageAttachmentLine, renderMessageText, renderLinkedText, bindRichContent, linkifyFileTextNodes, replaceFileReferences, isLikelyLocalFileReference, resolveDisplayFilePath, normalizeFileReferencePath, parentDirectory, filePreviewUrl, rawFileUrl, apiFileUrl, imagePreviewUrl, isSafeInlineBitmapUrl, normalizeRelativePath, isWorkspaceRelativeToBase, copyCodeBlock, previewText, formatNumber, formatBytes, escapeHtml, escapeAttribute, formatTime, formatRelativeTime } from "./app-barrel.ts";
 export async function cancelBackgroundSubagent(groupId: unknown, taskId: unknown) {
   const key = backgroundCancelKey(groupId, taskId);
   if (!state.currentSessionId || !key || state.backgroundCancelling.has(key)) {
@@ -98,10 +98,6 @@ export function connectEvents(sessionId: string) {
     source.close();
     state.eventSource = null;
     clearEventStaleTimer();
-    if (navigator.onLine === false) {
-      setConnectionState("offline");
-      return;
-    }
     scheduleEventReconnect(sessionId);
   });
 }
@@ -154,10 +150,6 @@ export function armEventConnectTimer(source: EventSource, sessionId: string) {
     source.close();
     state.eventSource = null;
     clearEventStaleTimer();
-    if (navigator.onLine === false) {
-      setConnectionState("offline");
-      return;
-    }
     setConnectionState("stale");
     scheduleEventReconnect(sessionId);
   }, EVENT_CONNECT_TIMEOUT_MS);
@@ -180,16 +172,14 @@ export function armEventStaleTimer(sessionId: string | null, delay: unknown) {
 export function scheduleEventReconnect(sessionId: string) {
   if (!sessionId || state.currentSessionId !== sessionId) return;
   clearEventReconnectTimer();
-  state.eventReconnectAttempt += 1;
-  if (state.eventReconnectAttempt > EVENT_RECONNECT_MAX_ATTEMPTS) {
-    setConnectionState("offline");
-    return;
-  }
+  // A long-running task can outlive a browser/network interruption. Continue
+  // at the capped backoff rather than permanently abandoning its event stream.
+  state.eventReconnectAttempt = Math.min(EVENT_RECONNECT_MAX_ATTEMPTS, state.eventReconnectAttempt + 1);
   setConnectionState("reconnecting");
   const delay = Math.min(15_000, 500 * (2 ** (state.eventReconnectAttempt - 1)));
   state.eventReconnectTimer = setTimeout(() => {
     state.eventReconnectTimer = null;
-    if (state.currentSessionId === sessionId && navigator.onLine !== false) {
+    if (state.currentSessionId === sessionId) {
       connectEvents(sessionId);
     }
   }, delay);
@@ -234,8 +224,10 @@ export function setConnectionState(next: string) {
     idle: "本地网关未连接",
     connecting: "本地网关连接中",
     connected: "本地网关已连接",
-    reconnecting: `本地网关重连 ${Math.max(1, state.eventReconnectAttempt)}/${EVENT_RECONNECT_MAX_ATTEMPTS}`,
-    offline: "本地网关离线",
+    reconnecting: state.eventReconnectAttempt >= EVENT_RECONNECT_MAX_ATTEMPTS
+      ? "本地网关持续重连中"
+      : `本地网关重连 ${Math.max(1, state.eventReconnectAttempt)}/${EVENT_RECONNECT_MAX_ATTEMPTS}`,
+    offline: "Dashboard 连接中断",
     unavailable: "本地网关未连接",
     error: "本地网关异常",
     stale: "本地网关连接过期"
@@ -272,6 +264,23 @@ export function rememberEventCursor(value: unknown) {
 }
 
 export function handleDashboardEvent(event: DashboardStreamEvent) {
+  if (event.type === "session_sync") {
+    handleDashboardEvent({ ...event, type: "run_state" });
+    const approvals = Array.isArray(event.approvals) ? event.approvals as DashboardApproval[] : [];
+    const approvalIds = new Set(approvals.map(approval => approval.id));
+    state.approvalQueue = state.approvalQueue.filter(approval => approvalIds.has(approval.id));
+    if (state.pendingApproval && !approvalIds.has(state.pendingApproval.id)) hideApproval({ approvalId: state.pendingApproval.id });
+    for (const approval of approvals) showApproval(approval);
+    const questions = Array.isArray(event.questions) ? event.questions as DashboardPendingQuestion[] : [];
+    const question = questions.at(-1);
+    if (state.pendingQuestion && state.pendingQuestion.id !== question?.id) hideQuestion();
+    if (question && state.pendingQuestion?.id !== question.id) showQuestion(question);
+    if (event.replayGap === true) {
+      showNotice("连接已恢复并同步当前任务状态", "部分较早实时进展已过期，可重新打开会话查看已保存记录。");
+    }
+    updateLiveStatus();
+    return;
+  }
   if (event.type === "session_disposed" || (event.type === "error" && /会话不存在/.test(String(event.message ?? "")))) {
     state.running = false;
     state.queue = [];
@@ -413,12 +422,20 @@ export function handleDashboardEvent(event: DashboardStreamEvent) {
     els.runStatus.textContent = state.queue.length > 0 ? `${state.queue.length} 条排队中` : state.running ? "运行中" : "空闲";
     return;
   }
+  if (event.type === "wakeup_attached") {
+    setLiveTitle("子任务结果将并入当前轮");
+    if (state.running) {
+      els.runStatus.textContent = "主控整合子任务结果";
+    }
+    updateSendButton();
+    return;
+  }
   if (event.type === "wakeup_queued") {
     state.queue = event.queue ?? state.queue;
     scheduleSessionsRefresh();
     clearBackgroundSubagentStatus(event.groupId);
     renderQueuePanel();
-    els.runStatus.textContent = event.running ? "主控续跑已排队" : "主控接续中";
+    els.runStatus.textContent = "主控接续中";
     setLiveTitle("子智能体已唤醒主控");
     updateSendButton();
     return;
@@ -577,11 +594,12 @@ export function handleDashboardEvent(event: DashboardStreamEvent) {
       return;
     }
     state.lastAssistantFinalSignature = finalSignature;
-    collapseAssistantDrafts(event.text);
+    const { text, sourceAppendix } = splitAssistantSourceAppendix(event.text ?? "", event.sourceAppendix);
+    collapseAssistantDrafts(event.text, sourceAppendix);
     collapseCompletedActivities();
     resetLiveStatus({ keepBackgroundSubagents: true });
     clearPendingGuide();
-    appendMessage("assistant", "Ant Code", event.text);
+    appendMessage("assistant", "Ant Code", text);
     state.activeTurnId = "";
     els.runStatus.textContent = state.backgroundSubagents.size > 0 ? idleRunStatus("收尾中") : "收尾中";
     updateSendButton();
@@ -651,13 +669,46 @@ export function beginEventTurn(event: DashboardStreamEvent) {
   state.activeTurnId = turnId;
 }
 
+function persistedToolStatus(message: Record<string, unknown>) {
+  const status = String(message.toolStatus ?? "").trim();
+  if (status === "failed" || status === "blocked" || status === "running" || status === "completed") return status;
+  const title = messageDisplayText(message.content);
+  if (/未成功|失败/.test(title)) return "failed";
+  if (/被阻止/.test(title)) return "blocked";
+  if (title.startsWith("正在")) return "running";
+  return "completed";
+}
+
 export function renderTranscriptMessages(messages: unknown, options: Record<string, unknown> = {}) {
   const nodes = [];
   const railEntries: Array<{ role: "user" | "assistant"; text: string; node: HTMLElement }> = [];
   const list = Array.isArray(messages) ? messages : [];
-  for (const message of list) {
+  for (let index = 0; index < list.length; index += 1) {
+    const message = list[index];
+    if (isPlainObject(message) && message.toolActivity === true) {
+      if (toolActivityCoveredByProcess(list, index)) {
+        continue;
+      }
+      const node = createActivityCardNode({
+        title: messageDisplayText(message.content),
+        detail: String(message.toolDetail ?? ""),
+        toolStatus: persistedToolStatus(message),
+        collapsed: true
+      });
+      node.setAttribute("aria-live", "off");
+      nodes.push(node);
+      continue;
+    }
     if (isThinkingProcessMessage(message)) {
-      const node = createThinkingProcessNode(message);
+      const next = list[index + 1];
+      const sourceAppendix = isPlainObject(next) && next.role === "assistant"
+        ? splitAssistantSourceAppendix(messageDisplayText(next.content), next.sourceAppendix).sourceAppendix
+        : "";
+      const node = createThinkingProcessNode(message, {
+        precedingTools: precedingToolActivities(list, index),
+        finalText: followingAssistantText(list, index),
+        sourceAppendix
+      });
       node.setAttribute("aria-live", "off");
       nodes.push(node);
       continue;
@@ -673,9 +724,12 @@ export function renderTranscriptMessages(messages: unknown, options: Record<stri
       continue;
     }
     const attachments = role === "user" ? transcriptMessageAttachments(message) : [];
-    const text = role === "assistant"
-      ? messageDisplayText(message.content)
-      : userTranscriptDisplayText(message.content, attachments);
+    const { text, sourceAppendix } = role === "assistant"
+      ? splitAssistantSourceAppendix(messageDisplayText(message.content), message.sourceAppendix)
+      : { text: userTranscriptDisplayText(message.content, attachments), sourceAppendix: "" };
+    if (sourceAppendix && !isThinkingProcessMessage(list[index - 1])) {
+      nodes.push(createThinkingProcessNode(null, { sourceAppendix }));
+    }
     const node = createMessageNode(role, role === "assistant" ? "Ant Code" : "你", text, attachments);
     node.setAttribute("aria-live", "off");
     if (role === "user") node.dataset.promptTurn = "true";
@@ -698,6 +752,32 @@ export function renderTranscriptMessages(messages: unknown, options: Record<stri
   trimTranscriptWindow({ direction: "append", preserveAnchor: !state.transcriptFollowing });
   adoptPromptRailEntries(railEntries);
   return nodes;
+}
+
+const legacySourceBlock = (number: number) => String.raw`(?:［${number}］|\[${number}\])[ \t]*(?:网页正文|搜索摘要|信源原文|摘要|连接器返回)(?: · [^\n]+)?\n[ \t]*\n\x60{3}quote[ \t]*\n(?:(?!\x60{3})[^\n]*\n)+\x60{3}[ \t]*`;
+const legacySourceAppendix = new RegExp(
+  String.raw`(?:^|\n[ \t]*\n)((?:引用来自搜索摘要，正文待核实。\n[ \t]*\n)?${legacySourceBlock(1)}(?:\n[ \t]*\n${legacySourceBlock(2)})?)$`
+);
+
+function splitAssistantSourceAppendix(text: string, appendix: unknown) {
+  const normalized = text.replace(/\r\n?/g, "\n").trimEnd();
+  if (typeof appendix === "string" && appendix.trim()) {
+    const sourceAppendix = appendix.replace(/\r\n?/g, "\n").trimEnd();
+    if (normalized === sourceAppendix) return { text: "", sourceAppendix };
+    const suffix = `\n\n${sourceAppendix}`;
+    if (normalized.endsWith(suffix)) return { text: normalized.slice(0, -suffix.length), sourceAppendix };
+  }
+
+  const match = legacySourceAppendix.exec(normalized);
+  if (match) {
+    const sourceBlocks = parseMarkdownBlocks(match[1]);
+    const finalBlocks = parseMarkdownBlocks(normalized).slice(-sourceBlocks.length);
+    // The same text can appear inside an example code block in the answer.
+    if (JSON.stringify(finalBlocks) === JSON.stringify(sourceBlocks)) {
+      return { text: normalized.slice(0, match.index), sourceAppendix: match[1] };
+    }
+  }
+  return { text, sourceAppendix: "" };
 }
 
 export function renderSessionFailure(failure: unknown) {
@@ -1001,7 +1081,7 @@ export function resolveAttachedFilePath(item: { path?: unknown; name?: unknown }
 
 export function appendTranscriptNode(node: Node, options: { deferTrim?: boolean } = {}) {
   hideEmptyState();
-  els.transcript.append(node);
+  els.transcript.insertBefore(node, document.getElementById("embedded-files"));
   if (!options.deferTrim) {
     trimTranscriptWindow({ direction: "append", preserveAnchor: !state.transcriptFollowing });
   }
@@ -1027,6 +1107,7 @@ export function trimTranscriptWindow(options: Record<string, unknown> = {}) {
 
 export function isProtectedTranscriptNode(node: Element) {
   return node === els.emptyState
+    || node.id === "embedded-files"
     || node === state.transcriptHistoryNode
     || node === state.workflowNode
     || node === state.transcriptWindow.olderNode

@@ -557,7 +557,7 @@ export const BUILT_IN_TOOLS = Object.freeze([
   },
   {
     name: "document_intake",
-    description: "Extract local text from txt/md/html/xml/json/csv, lightweight Office (docx/pptx/xlsx), and the text layer of PDF files inside the workspace, or an approved/full-access local path. PDFs default to a 20-page window; pass pageStart/maxPages to continue. Does not OCR scanned pages. Returns extracted content unless maxBytes is explicitly supplied.",
+    description: "Extract a bounded text preview from txt/md/html/xml/json/csv, Office (docx/pptx/xlsx), or searchable PDF within the workspace or with permission to read another local path. Use read_file for source code. PDFs default to a 20-page window; use pageStart/maxPages to continue. Scanned pages require separate OCR.",
     risk: "document",
     supportsAbort: false,
     inputSchema: {
@@ -565,7 +565,7 @@ export const BUILT_IN_TOOLS = Object.freeze([
       required: ["path"],
       properties: {
         path: { type: "string" },
-        maxBytes: { type: "number" },
+        maxBytes: { type: "number", description: "Optional input file size limit in bytes. The text preview is bounded separately." },
         pageStart: { type: "number" },
         maxPages: { type: "number" }
       }
@@ -613,7 +613,7 @@ export const BUILT_IN_TOOLS = Object.freeze([
   },
   {
     name: "agent_run",
-    description: "Run a configured one-shot local subagent with a focused task through the same lab gateway and local permission engine. Built-in profiles include explorer, readonly-researcher, planner, verifier, junior, reviewer, browser-verifier, visual-verifier, and code-worker. For broad work, split the job into bounded slices, set difficulty/modelTier deliberately, and provide writeScope plus acceptance for junior/write tasks.",
+    description: "Run a configured one-shot local subagent with a focused task through the same lab gateway and local permission engine. Built-in profiles include explorer, web-researcher, planner, verifier, reviewer, browser-verifier, visual-verifier, and code-worker. Old research names resolve to web-researcher. Old junior, worker, and executor names resolve to code-worker. For broad work, split the job into bounded slices, set difficulty/modelTier deliberately, and provide writeScope plus acceptance for write tasks.",
     risk: "read",
     supportsAbort: true,
     inputSchema: {

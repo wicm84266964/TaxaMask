@@ -3,7 +3,7 @@ import fsPromises from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const FALLBACK_VERSION = "2.0.24-taxamask.1";
+const FALLBACK_VERSION = "2.0.36-taxamask.1";
 
 /**
  * @param {NodeJS.ProcessEnv} [env]

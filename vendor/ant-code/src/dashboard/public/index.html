@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Ant Code Dashboard</title>
     <link rel="stylesheet" href="/assets/vendor/katex.min.css" />
-    <link rel="stylesheet" href="/assets/styles.css?v=taxamask-menu-hover" />
+    <link rel="stylesheet" href="/assets/styles.css?v=taxamask-2.0.36" />
   </head>
   <body data-dashboard-view="conversation">
     <div class="atmosphere" aria-hidden="true"></div>
@@ -17,7 +17,7 @@
           </div>
           <div>
             <div class="brand-name">Ant Code</div>
-            <div class="brand-subtitle">本机工作台</div>
+            <div class="brand-subtitle">本地工作台</div>
           </div>
         </div>
         <button class="primary-action" id="new-task" type="button">新任务</button>
@@ -175,6 +175,7 @@
                 <button type="button" role="radio" aria-checked="false" tabindex="-1" data-mode="fullAccess">完全访问</button>
               </div>
               <button type="button" id="goal-mode" class="goal-mode-button" aria-pressed="false" aria-label="Goal 模式">Goal</button>
+              <button type="button" id="high-performance-mode" class="high-performance-mode-button" aria-pressed="false" title="允许调用子智能体">高性能模式</button>
             </div>
             <div class="mode-description" id="mode-description">写入和命令需确认</div>
             <div class="context-actions">
@@ -211,11 +212,12 @@
         <header class="preview-header">
           <div>
             <div class="section-label">产物与文件</div>
-            <div class="preview-subtitle">生成的图、报表和导出文件会自动预览</div>
+            <div class="preview-subtitle">查看执行动态，或切换到最终回复交付的文件</div>
           </div>
           <button class="icon-button" id="collapse-preview" type="button" title="收起预览" aria-label="收起文件预览">›</button>
         </header>
-        <div class="file-list" id="file-list"></div>
+        <div class="file-toolbar" id="file-toolbar" role="group" aria-label="文件分类与跟随"></div>
+        <div class="file-list" id="file-list" role="group" aria-label="当前分类文件"></div>
         <div class="preview-body" id="preview-body">
           <div class="preview-placeholder">任务产物会显示在这里</div>
         </div>
@@ -250,6 +252,6 @@
         </div>
       </div>
     </div>
-    <script src="/assets/app.js?v=taxamask-2.0.24" type="module"></script>
+    <script src="/assets/app.js?v=taxamask-2.0.36" type="module"></script>
   </body>
 </html>

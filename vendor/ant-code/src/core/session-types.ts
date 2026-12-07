@@ -77,6 +77,12 @@ export type SessionMessage = {
   toolCallId?: string;
   interruptedDraft?: boolean;
   thinkingProcess?: boolean;
+  processItems?: Array<{ kind: "draft" | "tool"; title: string; text: string; status?: string }>;
+  sourceAppendix?: string;
+  turnCreatedFiles?: string[];
+  toolActivity?: boolean;
+  toolStatus?: string;
+  toolDetail?: string;
   attachments?: SessionAttachmentChip[];
 };
 
@@ -165,6 +171,7 @@ export type TurnChangeTracker = {
 
 export type RunSessionTurnOptions = {
   prompt: string;
+  quickMode?: boolean;
   displayPrompt?: string;
   attachments?: Array<Record<string, unknown>>;
   env?: NodeJS.ProcessEnv;
@@ -178,6 +185,7 @@ export type RunSessionTurnOptions = {
   }) => boolean | Promise<boolean>;
   userInputCallback?: (input: Record<string, unknown>) => Promise<Record<string, unknown>> | Record<string, unknown>;
   onEvent?: (event: SessionEvent) => void | Promise<void>;
+  onUserMessageCheckpointed?: () => void;
   onAntEvent?: (event: Record<string, unknown>) => void | Promise<void>;
   hooksTrusted?: boolean;
 };

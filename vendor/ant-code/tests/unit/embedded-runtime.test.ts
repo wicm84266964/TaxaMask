@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { applyTaxaMaskEmbedMode } from "../../src/dashboard/public/app-embed.ts";
+import { collectSessionFiles } from "../../src/dashboard/files.ts";
+import { sameTranscriptSlice } from "../../src/dashboard/runtime/session-records.ts";
 import { taxamaskSourceWriteDecision } from "../../src/permissions/taxamask-source-guard.ts";
 import { loadSkills } from "../../src/skills/registry.ts";
 import { BUILT_IN_TOOLS } from "../../src/tools/definitions.ts";
@@ -14,6 +17,32 @@ import { parseBingHtml, parseWikipediaQueryJson, wikipediaLanguageForQuery } fro
 
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const TAXAMASK_ROOT = path.resolve(PACKAGE_ROOT, "..", "..");
+
+test("match saved tool activity to the live transcript without duplicating the turn", () => {
+  const live = { role: "assistant", toolActivity: true, toolCallId: "tool-1", toolName: "write_file",
+    toolStatus: "completed", content: [{ type: "text", text: "Saved report" }] };
+  const saved = { role: live.role, content: live.content, toolActivity: true, toolStatus: live.toolStatus,
+    name: live.toolName, toolCallId: live.toolCallId };
+  assert.equal(sameTranscriptSlice([saved], [live]), true);
+  assert.equal(sameTranscriptSlice([saved], [{ ...live, toolCallId: "tool-2" }]), false);
+});
+
+test("classify embedded file activity and explicit deliverables independently", async (t) => {
+  const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "taxamask-agent-files-"));
+  t.after(() => fs.rm(cwd, { recursive: true, force: true }));
+  for (const name of ["working.csv", "report.md"]) {
+    await fs.writeFile(path.join(cwd, name), "fixture");
+  }
+  const changes = [{ path: "working.csv", created: true }, { path: "report.md", created: true }];
+  const files = collectSessionFiles({ cwd, workflow: { changes } }, "Deliverables:\n- [Report](report.md)\n- [Missing](missing.md)");
+  const byPath = new Map(files.map((file) => [file.relativePath, file]));
+  assert.equal(byPath.get("working.csv")?.inProcess, true);
+  assert.notEqual(byPath.get("working.csv")?.delivered, true);
+  assert.equal(byPath.get("report.md")?.inProcess, true);
+  assert.equal(byPath.get("report.md")?.delivered, true);
+  assert.notEqual(byPath.get("missing.md")?.delivered, true);
+  assert.equal(collectSessionFiles({ cwd, workflow: { changes } }).some((file) => file.delivered), false);
+});
 
 function fakeClassList() {
   const values = new Set<string>();
@@ -35,7 +64,7 @@ function fakeClassList() {
 
 test("package version and engines match the TaxaMask 2.0 TypeScript embed", async () => {
   const pkg = JSON.parse(await fs.readFile(path.join(PACKAGE_ROOT, "package.json"), "utf8"));
-  assert.equal(pkg.version, "2.0.24-taxamask.1");
+  assert.equal(pkg.version, "2.0.36-taxamask.1");
   assert.equal(pkg.engines.node, ">=22.18");
   assert.equal(pkg.bin["ant-code"], "./src/cli/index.ts");
 });

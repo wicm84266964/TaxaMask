@@ -1473,6 +1473,12 @@ button {
   color: var(--accent-2);
 }
 
+.message.draft-message.tool-draft {
+  background: rgba(255, 255, 255, 0.03);
+  border-style: solid;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
 .message.draft-message.interrupted {
   border-color: rgba(232, 90, 90, 0.35);
   background: rgba(232, 90, 90, 0.06);
@@ -2272,6 +2278,12 @@ button {
   white-space: nowrap;
 }
 
+.draft-summary .folded-process-card {
+  margin: 0;
+  max-width: none;
+  width: 100%;
+}
+
 .draft-summary-list {
   border-top: 1px solid rgba(255, 255, 255, 0.05);
   display: grid;
@@ -2294,6 +2306,25 @@ button {
   font-size: var(--fs-caption);
   font-weight: 700;
   margin-bottom: 6px;
+}
+
+.draft-tool-lines {
+  color: var(--text-muted);
+  display: grid;
+  font-size: var(--fs-ui);
+  gap: 4px;
+  line-height: 1.45;
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+
+.draft-tool-lines li.done {
+  color: var(--text);
+}
+
+.draft-tool-lines li.failed {
+  color: var(--danger);
 }
 
 .draft-summary-note {
@@ -2382,6 +2413,79 @@ button {
 .activity-card.notice .activity-title {
   color: var(--text-soft);
   font-weight: 500;
+}
+
+.activity-card.tool-bar {
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-left: 2px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  margin-bottom: 8px;
+}
+
+.activity-card.tool-bar .activity-head {
+  gap: 8px;
+  min-height: 28px;
+  padding: 3px 10px;
+}
+
+.activity-card.tool-bar .activity-title {
+  color: var(--text-soft);
+  font-size: var(--fs-ui);
+  font-weight: 500;
+}
+
+.activity-card.tool-bar .tool-mark {
+  font-size: 12px;
+  line-height: 1;
+  text-align: center;
+  width: 12px;
+}
+
+.activity-card.tool-bar.tool-ok {
+  border-left-color: var(--success);
+}
+
+.activity-card.tool-bar.tool-ok .tool-mark {
+  color: var(--success);
+}
+
+.activity-card.tool-bar.tool-failed {
+  background: rgba(255, 133, 133, 0.06);
+  border-color: rgba(255, 133, 133, 0.16);
+  border-left-color: var(--danger);
+}
+
+.activity-card.tool-bar.tool-failed .tool-mark,
+.activity-card.tool-bar.tool-failed .activity-title {
+  color: var(--danger);
+}
+
+.activity-card.tool-bar.tool-blocked {
+  background: rgba(246, 200, 111, 0.05);
+  border-left-color: var(--warning);
+}
+
+.activity-card.tool-bar.tool-blocked .tool-mark {
+  color: var(--warning);
+}
+
+.activity-card.tool-bar.tool-running {
+  border-left-color: var(--accent-2);
+}
+
+.activity-card.tool-bar.tool-running .tool-mark {
+  animation: pulse 1.15s ease-in-out infinite;
+  color: var(--accent);
+}
+
+.activity-card.tool-bar .activity-detail {
+  background: rgba(0, 0, 0, 0.18);
+  padding: 8px 10px 9px 30px;
+}
+
+.draft-summary .activity-card.tool-bar {
+  margin: 0;
 }
 
 .settings-official-sources,
@@ -3502,7 +3606,8 @@ body > .approval-panel:not(.hidden),
   color: var(--danger);
 }
 
-.goal-mode-button {
+.goal-mode-button,
+.high-performance-mode-button {
   background: transparent;
   border: 1px solid transparent;
   border-radius: 999px;
@@ -3514,6 +3619,17 @@ body > .approval-panel:not(.hidden),
   margin-left: 2px;
   padding: 8px 12px;
   position: relative;
+}
+
+.high-performance-mode-button {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.high-performance-mode-button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent);
 }
 
 .goal-mode-button::before {
@@ -3534,7 +3650,8 @@ body > .approval-panel:not(.hidden),
   color: var(--danger);
 }
 
-.goal-mode-button:disabled {
+.goal-mode-button:disabled,
+.high-performance-mode-button:disabled {
   cursor: not-allowed;
   opacity: 0.55;
 }
@@ -5958,6 +6075,18 @@ textarea:focus {
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
+.settings-model-test {
+  display: block;
+  margin-top: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.settings-model-test.error {
+  color: var(--danger);
+}
+
 .settings-profile-row:last-child,
 .settings-model-row:last-child {
   border-bottom: 0;
@@ -6081,6 +6210,39 @@ textarea:focus {
   color: var(--text-muted);
   font-size: var(--fs-caption);
   padding: 2px 6px;
+}
+
+.settings-model-context {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  min-width: 0;
+}
+
+.settings-model-context span {
+  color: var(--text-muted);
+  flex: 0 0 auto;
+  font-size: var(--fs-caption);
+}
+
+.settings-model-context input {
+  background-color: #232323;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-ui);
+  height: 34px;
+  min-width: 0;
+  padding: 0 10px;
+  width: 9.5rem;
+}
+
+.settings-model-context input:disabled {
+  cursor: default;
+  opacity: 0.58;
 }
 
 .settings-delete-confirm {
@@ -6773,7 +6935,8 @@ textarea:focus {
     white-space: normal;
   }
 
-  .goal-mode-button {
+  .goal-mode-button,
+  .high-performance-mode-button {
     min-height: 44px;
   }
 
@@ -7010,6 +7173,11 @@ textarea:focus {
   .settings-model-row .settings-row-actions,
   .settings-model-row .settings-delete-confirm {
     grid-column: 1;
+  }
+
+  .settings-model-context input {
+    height: 44px;
+    width: 100%;
   }
 
   .settings-row-actions {
@@ -7820,4 +7988,49 @@ html.taxamask-embed-dark .model-config-grid select option:checked {
   box-shadow: none !important;
   outline: none !important;
   color: #F4F8FF !important;
+}
+
+/* File activity and delivery share the same permission-checked preview. */
+.file-toolbar { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 10px; }
+.file-toolbar button { color: var(--text); background: transparent; border: 1px solid rgba(255,255,255,.15); border-radius: 6px; padding: 6px 8px; cursor: pointer; }
+.file-toolbar button[aria-pressed="true"] { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.35); }
+.file-toolbar button:last-child { margin-left: auto; }
+.preview-collapsed .file-toolbar { display: none; }
+
+#embedded-files {
+  border-top: 1px solid var(--line);
+  color: var(--text);
+  min-width: 0;
+  padding: 10px 0;
+}
+
+.embedded-files-heading,
+#embedded-files summary {
+  color: var(--text-soft);
+  font-weight: 600;
+}
+
+#embedded-files summary {
+  cursor: pointer;
+}
+
+#embedded-files ul {
+  list-style: none;
+  margin: 4px 0 8px;
+  max-height: 11rem;
+  overflow: auto;
+  padding: 0;
+}
+
+#embedded-files .file-link {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+  white-space: normal;
+}
+
+.taxamask-embed .composer-footer .high-performance-mode-button {
+  color: inherit;
+  font-size: inherit;
+  min-height: 26px;
 }

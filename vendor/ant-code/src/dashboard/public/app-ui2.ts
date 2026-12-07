@@ -1,4 +1,5 @@
 import { renderMarkdown } from "./markdown.ts";
+import { readHighPerformanceMode, saveHighPerformanceMode, saveDraftHighPerformanceMode } from "./app-core.ts";
 import { hydrateRichContent } from "./rich-renderers.ts";
 import { visibleTranscriptRole } from "./transcript.ts";
 import { MANUAL_AGENT_MODEL_VALUE, state, els, MODE_DESCRIPTIONS, LOCAL_FILE_EXTENSIONS, FILE_REFERENCE_PATTERN, TRANSCRIPT_DOM_LIMIT, EVENT_STALE_AFTER_MS, EVENT_CONNECT_TIMEOUT_MS, EVENT_RECONNECT_MAX_ATTEMPTS, DASHBOARD_REQUEST_TIMEOUT_MS, DASHBOARD_TURN_START_TIMEOUT_MS, DASHBOARD_API_VERSION, DASHBOARD_LIFECYCLE_TIMEOUT_MS, DASHBOARD_SHUTDOWN_TIMEOUT_MS, DASHBOARD_INTERRUPT_TIMEOUT_MS, MAX_IMAGE_ATTACHMENTS, MAX_IMAGE_ATTACHMENT_BYTES, MAX_DOCUMENT_ATTACHMENTS, MAX_DOCUMENT_ATTACHMENT_BYTES, DOCUMENT_EXTENSIONS, IMAGE_EXTENSIONS, CURRENT_SESSION_STORAGE_KEY, DASHBOARD_CLIENT_STORAGE_KEY, PREVIEW_WIDTH_STORAGE_KEY, PREVIEW_WIDTH_DEFAULT, PREVIEW_WIDTH_MIN, PREVIEW_WIDTH_MAX, PREVIEW_WORKSPACE_MIN , emptySessionStatus, emptyBackgroundSubagent } from "./app-core.ts";
@@ -53,6 +54,9 @@ export function collectModalBackground(modal: HTMLElement | null | undefined) {
 export function focusModalInitialTarget(modal: HTMLElement | null | undefined, selector: unknown) {
   requestAnimationFrame(() => {
     if (!modal || state.modalContext?.modal !== modal) return;
+    // A user (or assistive technology) may already have chosen a field before
+    // this frame. Never redirect an in-progress edit to the default field.
+    if (modal.contains(document.activeElement)) return;
     const target = typeof selector === "string" ? modal.querySelector(selector) : modalFocusableElements(modal)[0];
     (target ?? modal).focus({ preventScroll: true });
   });
@@ -533,7 +537,7 @@ export function sessionMeta(session: DashboardSessionSummary, status: { label: s
 
 export function sessionStatusView(session: DashboardSessionSummary) {
   const raw = String(session.status ?? "").toLowerCase();
-  if (session.running || raw === "running") {
+  if (session.running === true) {
     return { label: "运行中", tone: "running", detail: Number(session.queueLength ?? 0) > 0 ? "有排队" : "" };
   }
   if (session.backgroundVisible) {
@@ -554,6 +558,9 @@ export function sessionStatusView(session: DashboardSessionSummary) {
   }
   if (["failed", "error"].includes(raw) || raw.endsWith("_error") || raw.includes("失败")) {
     return { label: "失败", tone: "error", detail: "" };
+  }
+  if (["paused", "running"].includes(raw)) {
+    return { label: "已暂停", tone: "warning", detail: "无实时任务" };
   }
   if (["interrupted", "cancelled"].includes(raw) || raw.includes("中断")) {
     return { label: "已中断", tone: "warning", detail: "" };
@@ -585,7 +592,6 @@ export function sessionsNeedRefresh() {
     session.running
     || session.backgroundVisible
     || Number(session.queueLength) > 0
-    || String(session.status ?? "").toLowerCase() === "running"
   );
 }
 
@@ -661,6 +667,7 @@ export async function openSession(id: string, options: { restore?: boolean } = {
     return;
   }
   state.currentSessionId = id;
+  state.highPerformanceMode = readHighPerformanceMode(id);
   applyGoalSnapshot(loadedSession.goal, { permissionMode: loadedSession.permission?.mode ?? "plan" });
   state.running = loadedSession.active === true && loadedSession.running === true;
   rememberCurrentSession(id);
@@ -687,6 +694,8 @@ export async function openSession(id: string, options: { restore?: boolean } = {
   updateSendButton();
   resetTurnChangeStats();
   state.previewPath = "";
+  state.followFiles = true;
+  state.fileCategory = "process";
   applySessionFiles(Array.isArray(loadedSession.files) ? loadedSession.files : [], { force: true });
   els.runStatus.textContent = loadedSession.status || "历史";
   setTranscriptPaging(loadedSession.transcriptPage);
@@ -737,6 +746,7 @@ export async function deleteSession(sessionId: string) {
     renderSessions();
     return;
   }
+  saveHighPerformanceMode(sessionId, false);
   if (state.currentSessionId === sessionId) {
     newTask();
     rememberCurrentSession(null);
@@ -792,6 +802,8 @@ export function newTask() {
   cancelScopedRequest("file");
   state.turnRequest = null;
   state.currentSessionId = null;
+  state.highPerformanceMode = document.documentElement.classList.contains("taxamask-embed");
+  saveHighPerformanceMode(null, state.highPerformanceMode);
   applyGoalSnapshot(null, { permissionMode: "plan" });
   state.running = false;
   rememberCurrentSession(null);
@@ -802,6 +814,8 @@ export function newTask() {
   clearTranscript();
   state.files = [];
   state.previewPath = "";
+  state.followFiles = true;
+  state.fileCategory = "process";
   state.queue = [];
   state.queueCancelling.clear();
   state.backgroundCancelling.clear();
@@ -1119,7 +1133,8 @@ export async function sendPrompt() {
   state.turnSubmitting = true;
   updateSendButton();
   els.runStatus.textContent = state.running ? "已排队" : "启动中";
-  const turnRequest = stableTurnRequest(prompt, attachments);
+  const quickMode = !state.highPerformanceMode && !state.goal.enabled;
+  const turnRequest = stableTurnRequest(prompt, attachments, quickMode);
   let result;
   try {
     result = await postJson("/api/turns", {
@@ -1129,6 +1144,7 @@ export async function sendPrompt() {
       sessionId: submittedSessionId,
       clientId: submittedSessionId ? undefined : dashboardClientId(),
       permissionMode: state.permissionMode,
+      quickMode,
       goalMode: state.goal.enabled === true,
       goalText: state.goal.enabled ? state.goal.text : undefined,
       clientPreviousPermissionMode: state.goal.enabled ? state.goal.previousPermissionMode : undefined
@@ -1176,6 +1192,7 @@ export async function sendPrompt() {
   }
   updateSendButton();
   const previousSessionId = state.currentSessionId;
+  if (!previousSessionId && result.sessionId) saveDraftHighPerformanceMode(result.sessionId);
   state.currentSessionId = result.sessionId ?? null;
   rememberCurrentSession(result.sessionId ?? null);
   if (previousSessionId !== result.sessionId) {
@@ -1188,11 +1205,12 @@ export async function sendPrompt() {
   await loadSessions();
 }
 
-export function stableTurnRequest(prompt: string, attachments: Array<{ id?: string; name?: string; mimeType?: string; size?: number; pageStart?: number; pageEnd?: number }>) {
+export function stableTurnRequest(prompt: string, attachments: Array<{ id?: string; name?: string; mimeType?: string; size?: number; pageStart?: number; pageEnd?: number }>, quickMode: boolean) {
   const signature = JSON.stringify({
     prompt,
     sessionId: state.currentSessionId,
     permissionMode: state.permissionMode,
+    quickMode,
     attachments: attachments.map((item) => [item.id, item.name, item.mimeType, item.size, item.pageStart, item.pageEnd])
   });
   if (state.turnRequest?.signature === signature) {

@@ -13,6 +13,7 @@ from .style import get_theme_config
 # Line icons use the same foreground as their associated action, including
 # the dark foreground on the gold selection in the classic theme.
 _PATHS = {
+    "picture": "M3 4H21V20H3Z M3 16L9 10L15 16L18 13L21 16 M16 8A1.5 1.5 0 1 1 13 8A1.5 1.5 0 1 1 16 8",
     "draw": "M4 20L5 15L16 4L20 8L9 19Z M14 6L18 10 M4 20L9 19L5 15",
     "left": "M3 4H21V20H3Z M9 4V20 M6 8V16",
     "right": "M3 4H21V20H3Z M15 4V20 M18 8V16",

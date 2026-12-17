@@ -1633,6 +1633,30 @@ console.log(JSON.stringify({chinese, english, text, textWrites}));
         finally:
             window.deleteLater()
 
+    def test_agent_picture_reaches_draft_without_adding_bytes_to_context(self):
+        from PySide6.QtGui import QImage
+        window = self._make_window()
+        try:
+            panel = window.agent_panel
+            panel.browser_mode = False
+            panel.start_dashboard = lambda: None
+            window.enter_image_workflow()
+            window.current_image = str(self.project_dir / "preview.png")
+            image = QImage(400, 200, QImage.Format_RGB32)
+            image.fill(0xff657933)
+            self.assertTrue(image.save(window.current_image))
+            window.canvas.load_image(window.current_image)
+            menu = window.agent_picture.menu()
+            menu.aboutToShow.emit()
+            menu.actions()[0].trigger()
+            self.assertNotIn("_agent_visual", panel._context)
+            self.assertEqual(panel._pending_picture["name"], "original.png")
+            self.assertNotIn(panel._pending_picture["data"], panel._pending_context_prompt)
+            panel.set_context(window._collect_image_workbench_agent_context(), announce=True)
+            self.assertIsNone(panel._pending_picture)
+        finally:
+            window.deleteLater()
+
     def test_ask_agent_carries_compact_context_only(self):
         window = self._make_window()
         try:

@@ -1,6 +1,6 @@
 {
   "name": "@ant-code/cli",
-  "version": "2.0.36-taxamask.1",
+  "version": "2.2.1-taxamask.1",
   "description": "First-party Ant-Code Agent Center runtime embedded by TaxaMask.",
   "type": "module",
   "private": true,
@@ -40,8 +40,8 @@
     "@napi-rs/canvas": "1.0.9",
     "@vscode/ripgrep": "1.18.0",
     "ink": "^6.8.0",
-    "katex": "^0.16.46",
-    "mermaid": "^11.17.2",
+    "katex": "0.18.10",
+    "mermaid": "12.4.1",
     "react": "^19.2.5",
     "typescript": "6.0.3",
     "unpdf": "^1.8.1",

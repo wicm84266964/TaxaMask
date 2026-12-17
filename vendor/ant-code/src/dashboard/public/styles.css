@@ -1314,7 +1314,7 @@ button {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  margin: 14vh auto 0;
+  margin: clamp(24px, 11vh, 120px) auto 0;
   max-width: 640px;
   padding: 12px 20px 40px;
   text-align: center;
@@ -1322,6 +1322,7 @@ button {
 
 .empty-orbit {
   align-items: center;
+  background: radial-gradient(circle, rgba(232, 197, 71, 0.12), transparent 70%);
   animation: orbit-spin 18s linear infinite;
   border: 1px solid rgba(232, 197, 71, 0.28);
   border-radius: 999px;
@@ -1369,16 +1370,16 @@ button {
 }
 
 .empty-title {
-  font-family: var(--display);
-  font-size: 46px;
-  font-weight: 500;
-  letter-spacing: -0.045em;
-  line-height: 1.08;
-  max-width: 9em;
+  font-size: clamp(24px, 2.5vw, 36px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+  text-wrap: balance;
 }
 
 .empty-copy {
-  color: var(--text-soft);
+  text-wrap: balance;
+  color: var(--text-muted);
   font-size: var(--fs-copy);
   letter-spacing: 0.02em;
   line-height: 1.55;
@@ -1436,10 +1437,9 @@ button {
 }
 
 .message.user {
-  background: linear-gradient(180deg, rgba(232, 197, 71, 0.18), rgba(42, 32, 12, 0.92));
+  background: #272317;
   border: 1px solid rgba(232, 197, 71, 0.28);
-  border-radius: 22px 22px 6px 22px;
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.28);
+  border-radius: 16px 16px 4px 16px;
   margin-left: auto;
   margin-right: max(0px, calc((100% - 860px) / 2));
   max-width: min(640px, calc(100% - 56px));
@@ -3749,14 +3749,16 @@ body > .approval-panel:not(.hidden),
   width: 100%;
 }
 
+.composer:focus-within {
+  border-color: var(--accent-2);
+  box-shadow: 0 0 0 3px rgba(232, 197, 71, 0.09);
+}
+
 .composer {
-  background: #161616;
-  border: 1px solid rgba(232, 197, 71, 0.45);
-  border-radius: 28px;
-  box-shadow:
-    0 0 0 1px rgba(232, 197, 71, 0.08),
-    0 24px 64px rgba(0, 0, 0, 0.45),
-    0 0 80px rgba(232, 197, 71, 0.08);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
   display: grid;
   gap: 8px;
   grid-template-columns: 1fr auto auto;
@@ -3869,6 +3871,13 @@ body > .approval-panel:not(.hidden),
 .attachment-chip button {
   height: 22px;
   width: 22px;
+}
+
+.attachment-chip button.attachment-inspect {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  cursor: zoom-in;
 }
 
 .attach-button {
@@ -4345,10 +4354,27 @@ body > .approval-panel:not(.hidden),
   position: absolute;
 }
 
+.model-config-card,
+.settings-view {
+  accent-color: var(--accent);
+}
+
+.model-config-card :focus-visible,
+.settings-view :focus-visible,
+.composer-shell button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.model-config-scope label:has(input:checked) {
+  background: rgba(232, 197, 71, 0.07);
+  border-color: rgba(232, 197, 71, 0.4);
+}
+
 .model-config-card {
   background: rgba(25, 25, 24, 0.99);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 16px;
   box-shadow: 0 22px 80px rgba(0, 0, 0, 0.48);
   color: var(--text);
   display: grid;
@@ -4449,6 +4475,8 @@ body > .approval-panel:not(.hidden),
 }
 
 .model-config-grid label {
+  align-content: start;
+  min-width: 0;
   display: grid;
   gap: 6px;
 }
@@ -4518,6 +4546,7 @@ body > .approval-panel:not(.hidden),
 }
 
 .agent-model-picker {
+  align-content: start;
   display: grid;
   gap: 5px;
   min-width: 0;
@@ -5245,7 +5274,7 @@ textarea:focus {
 
 .preview-placeholder {
   align-items: center;
-  border: 1px dashed rgba(197, 200, 198, 0.2);
+  color: var(--text-muted);
   border-radius: 8px;
   display: flex;
   height: 100%;
@@ -5796,7 +5825,7 @@ textarea:focus {
   border-bottom: 1px solid var(--line-soft);
   display: flex;
   gap: 12px;
-  padding: 16px clamp(18px, 3vw, 32px) 14px;
+  padding: 16px max(18px, calc((100% - 900px) / 2)) 14px;
 }
 
 .settings-back {
@@ -5843,6 +5872,9 @@ textarea:focus {
 
 .settings-layout {
   display: grid;
+  margin-inline: auto;
+  max-width: 936px;
+  width: 100%;
   grid-template-columns: 176px minmax(0, 1fr);
   min-height: 0;
   overflow: hidden;
@@ -5850,6 +5882,7 @@ textarea:focus {
 
 .settings-rail {
   align-content: start;
+  overflow-y: auto;
   border-right: 1px solid var(--line-soft);
   display: grid;
   gap: 5px;
@@ -5858,8 +5891,8 @@ textarea:focus {
 
 .settings-rail button {
   align-items: center;
-  background: rgba(255, 255, 255, 0.055);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: transparent;
+  border: 1px solid transparent;
   border-radius: 7px;
   color: var(--text);
   cursor: pointer;
@@ -5881,10 +5914,15 @@ textarea:focus {
 }
 
 .settings-rail button.active {
+  background: rgba(232, 197, 71, 0.09);
+  border-color: rgba(232, 197, 71, 0.16);
+  color: var(--accent);
   box-shadow: inset 3px 0 0 var(--accent-2);
 }
 
 .settings-rail-icon {
+  width: 1em;
+  text-align: center;
   color: var(--accent-2);
   font-size: 18px;
 }
@@ -6057,6 +6095,9 @@ textarea:focus {
 
 .settings-profile-list,
 .settings-model-list {
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--chrome);
   display: grid;
 }
 
@@ -6069,6 +6110,11 @@ textarea:focus {
   grid-template-columns: auto minmax(0, 1fr) auto;
   min-width: 0;
   padding: 11px 2px;
+}
+
+.settings-profile-row,
+.settings-model-row {
+  padding-inline: 12px;
 }
 
 .settings-model-row {
@@ -6094,7 +6140,7 @@ textarea:focus {
 
 .settings-profile-row.active,
 .settings-model-row.active {
-  background: rgba(255, 255, 255, 0.018);
+  background: rgba(232, 197, 71, 0.055);
 }
 
 .settings-profile-row.confirming-delete,
@@ -6103,16 +6149,14 @@ textarea:focus {
 }
 
 .settings-source-indicator {
-  background: #686d69;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  border-radius: 50%;
-  height: 9px;
+  color: var(--accent);
+  font-size: 18px;
+  line-height: 1;
   width: 9px;
 }
 
-.settings-profile-row.active .settings-source-indicator {
-  background: var(--success);
-  box-shadow: 0 0 0 3px rgba(143, 216, 156, 0.1);
+.settings-model-test.success {
+  color: var(--success);
 }
 
 .settings-row-main {
@@ -6304,6 +6348,11 @@ textarea:focus {
   color: var(--text);
   min-width: 0;
   padding: 11px 2px;
+}
+
+.settings-field-row:focus-within,
+.settings-field-row:hover {
+  background: rgba(255, 255, 255, 0.025);
 }
 
 .settings-field-row {
@@ -6883,7 +6932,7 @@ textarea:focus {
   }
 
   .empty-title {
-    font-size: 19px;
+    font-size: 22px;
   }
 
   .composer-shell {
@@ -6923,12 +6972,26 @@ textarea:focus {
     width: 100%;
   }
 
+  .mode-cluster {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border-radius: 14px;
+  }
+
+  .mode-cluster button {
+    border-radius: 10px;
+  }
+
+  .goal-mode-button::before {
+    display: none;
+  }
+
   .segmented {
-    flex: 1 1 auto;
+    grid-column: 1 / -1;
   }
 
   .segmented button {
-    flex: 1 1 0;
+    flex: 1 1 auto;
     min-height: 44px;
     min-width: 0;
     padding: 6px 4px;
@@ -7108,6 +7171,7 @@ textarea:focus {
   }
 
   .settings-rail button {
+    background: var(--panel);
     min-height: 44px;
     min-width: 0;
     width: 100%;
@@ -7187,7 +7251,8 @@ textarea:focus {
   }
 
   .settings-profile-row .settings-row-actions {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .settings-row-actions button {

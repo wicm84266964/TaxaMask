@@ -46,6 +46,7 @@ export const DEFAULT_RESUME_CONTEXT_BYTES = 1_000_000;
 
 export type CreateSessionOptions = {
   cwd: string;
+  config?: LabAgentConfig;
   mode: "interactive" | "print";
   clientSurface?: "tui" | "dashboard" | "chat" | "print" | string;
   env?: NodeJS.ProcessEnv;
@@ -55,6 +56,7 @@ export type CreateSessionOptions = {
   fullAccess?: boolean;
   resume?: string | null;
   resumeFullContext?: boolean;
+  useCurrentPermissions?: boolean;
   hooksTrusted?: boolean;
 };
 
@@ -84,6 +86,7 @@ export type SessionMessage = {
   toolStatus?: string;
   toolDetail?: string;
   attachments?: SessionAttachmentChip[];
+  attachmentContext?: string;
 };
 
 export type AgentSession = {
@@ -144,6 +147,7 @@ export type RestoredContextMessages = {
   persistedMessages: SessionMessage[];
   fromArchive: boolean;
   clearPersistedSummary?: boolean;
+  compactedWindow?: ReturnType<typeof createContextWindow>;
   limited?: boolean;
   limitReason?: string;
 };
@@ -170,7 +174,9 @@ export type TurnChangeTracker = {
 };
 
 export type RunSessionTurnOptions = {
+  collectBackgroundResults?: boolean;
   prompt: string;
+  projectWorkSummary?: string;
   quickMode?: boolean;
   displayPrompt?: string;
   attachments?: Array<Record<string, unknown>>;

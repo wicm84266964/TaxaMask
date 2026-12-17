@@ -36,8 +36,8 @@ _ensure_qtwebengine_cpu_compositing()
 
 _NODE_TS_SUPPORT = {}
 
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtCore import QByteArray, QMimeData, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -222,6 +222,9 @@ class TaxaMaskAgentPanel(QWidget):
         self._health_started_at = 0.0
         self._last_health_error = ""
         self._pending_context_prompt = ""
+        self._pending_picture = None
+        self._clipboard_picture = None
+        self._draft_serial = 0
         self._project_display = self.workspace_dir
         self._status_text = ""
         self._load_retries = 0
@@ -2055,13 +2058,16 @@ exec "$@"
 
     def set_context(self, context=None, announce=False):
         self._context = dict(context or {})
+        picture = self._context.pop("_agent_visual", None)
         if not announce:
             return
         prompt = self._context_prompt(self._context)
         if prompt:
+            self._pending_picture = picture
             self._send_context_prompt(prompt)
 
     def set_prompt_text(self, prompt):
+        self._pending_picture = None
         self._send_context_prompt(str(prompt or ""))
 
     def is_running(self):
@@ -2991,6 +2997,8 @@ exec "$@"
         return preview[:180]
 
     def _send_context_prompt(self, prompt):
+        self._draft_serial += 1
+        serial = self._draft_serial
         prompt = str(prompt or "")
         if not prompt:
             self._pending_context_prompt = ""
@@ -3000,8 +3008,10 @@ exec "$@"
         self._pending_context_prompt = prompt
         self._last_context_prompt = prompt
         if self.browser_mode:
+            self._clipboard_picture = self._pending_picture
             self._browser_context_copied = self._copy_context_prompt_to_clipboard(prompt)
             if self._browser_context_copied:
+                self._pending_picture = None
                 self._pending_context_prompt = ""
                 self._pending_prompt_attempts = 0
                 self._update_status_label(at("Agent context copied to clipboard. Paste it into the browser prompt.", self.lang))
@@ -3013,7 +3023,8 @@ exec "$@"
             self._ensure_web_view()
         if not self.is_running() or self.web_view is None:
             return
-        escaped = prompt.replace("\\", "\\\\").replace("`", "\\`").replace("$", "\\$")
+        origin = json.dumps(self.dashboard_url)
+        draft = json.dumps([prompt, self._pending_picture])
         self.web_view.page().runJavaScript(
             f"""
             (() => {{
@@ -3031,15 +3042,11 @@ exec "$@"
                 return Boolean(send && transcript && project && !loadingProject && !trustSendText && !panelVisible);
               }};
               if (!pageReadyForTaxaMaskPrompt()) return false;
-              const input = document.querySelector('#prompt-input');
-              if (!input) return false;
-              input.value = `{escaped}`;
-              input.dispatchEvent(new Event('input', {{ bubbles: true }}));
-              input.focus();
-              return input.value === `{escaped}`;
+              if (location.origin !== {origin} || !window.taxaMaskDraft) return false;
+              return window.taxaMaskDraft(...{draft});
             }})();
             """,
-            lambda ok: self._queue_prompt_if_not_inserted(prompt, ok),
+            lambda ok: self._queue_prompt_if_not_inserted(prompt, ok) if serial == self._draft_serial else None,
         )
 
     def _copy_context_prompt_to_clipboard(self, prompt):
@@ -3047,7 +3054,15 @@ exec "$@"
             app = QApplication.instance()
             if app is None:
                 return False
-            app.clipboard().setText(str(prompt or ""))
+            if self._clipboard_picture:
+                mime = QMimeData()
+                png = QByteArray.fromBase64(self._clipboard_picture["data"].encode("ascii"))
+                mime.setData("image/png", png)
+                mime.setImageData(QImage.fromData(png, "PNG"))
+                mime.setText(str(prompt or ""))
+                app.clipboard().setMimeData(mime)
+            else:
+                app.clipboard().setText(str(prompt or ""))
             return True
         except Exception:
             return False
@@ -3056,6 +3071,7 @@ exec "$@"
         if ok:
             if self._pending_context_prompt == prompt:
                 self._pending_context_prompt = ""
+                self._pending_picture = None
                 self._pending_prompt_attempts = 0
             return
         if self._pending_context_prompt != prompt:
@@ -3107,6 +3123,8 @@ exec "$@"
             ("active_part_parent_bbox_zyx", "当前 part 来源 bbox"),
             ("active_part_group_tags", "当前 part 分组标签"),
             ("active_image_path", "当前图像"),
+            ("image_id", "当前图片 ID"),
+            ("instance_count", "项目个体数"),
             ("active_label_role", "当前标签层"),
             ("selected_part", "当前部位"),
             ("selected_material_id", "当前 material"),
@@ -3274,6 +3292,8 @@ exec "$@"
             ("active_part_parent_bbox_zyx", "Active part source bbox"),
             ("active_part_group_tags", "Active part group tags"),
             ("active_image_path", "Active image"),
+            ("image_id", "Current image ID"),
+            ("instance_count", "Project instance count"),
             ("active_label_role", "Active label layer"),
             ("selected_part", "Selected structure"),
             ("selected_material_id", "Selected material"),
@@ -3445,6 +3465,10 @@ exec "$@"
             value = context.get(key)
             if value:
                 lines.append(f"{label}: {value}")
+        if context.get("source_workbench") in {"labeling", "species_instances", "tif_volume"}:
+            lines.append("仅分析随消息附带的图片。仅在我明确要求时按路径读图。标注仍需人工复核。"
+                         if self.lang == "zh" else
+                         "Only inspect attached images. Read images by path only on explicit request. Annotations require human review.")
         return "\n".join(lines)
 
     def open_dashboard_in_browser(self, start_if_needed=True):

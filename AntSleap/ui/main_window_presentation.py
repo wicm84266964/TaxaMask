@@ -194,6 +194,8 @@ class MainWindowPresentationMixin:
             )
         self.btn_start_center_from_workbench.setText(tr("Start Center", self.current_lang))
         self.btn_agent_from_workbench.setText(tr("Ask Agent", self.current_lang))
+        from .agent_visual import describe_picture
+        describe_picture(self.agent_picture, self.current_lang)
         if hasattr(self, "btn_more_actions"):
             self.btn_more_actions.setText(tr("More Actions", self.current_lang))
         if hasattr(self, "workbench_inspector_tabs"):

@@ -1797,6 +1797,16 @@ function renderAttachmentStrip() {
       renderAttachmentStrip();
       updateSendButton();
     });
+    const thumbnail = item.querySelector("img");
+    if (thumbnail && attachment.previewUrl) {
+      const inspect = document.createElement("button");
+      inspect.type = "button";
+      inspect.className = "attachment-inspect";
+      inspect.setAttribute("aria-label", "预览 " + label);
+      inspect.addEventListener("click", () => showImageLightbox({ name: label, rawUrl: attachment.previewUrl }));
+      thumbnail.replaceWith(inspect);
+      inspect.append(thumbnail);
+    }
     if (isDocument && /\.pdf$/i.test(label)) {
       const range = document.createElement("div");
       range.className = "attachment-page-range";
@@ -2992,7 +3002,7 @@ async function openFile2(filePath, options = {}) {
     els.previewBody.querySelector(".preview-image-button")?.addEventListener("click", () => {
       const images = currentImageFiles2();
       const index = Math.max(0, images.findIndex((item) => item.relativePath === file.relativePath));
-      showImageLightbox2(file, images.length ? images : [file], index);
+      showImageLightbox(file, images.length ? images : [file], index);
     });
   } else if (file.kind === "pdf") {
     els.previewBody.classList.add("document-preview-body");
@@ -3301,7 +3311,7 @@ function dataLanguageForExtension2(extension) {
   if (ext === ".tsv") return "tsv";
   return "json";
 }
-function showImageLightbox2(file, items = null, index = 0) {
+function showImageLightbox(file, items = null, index = 0) {
   const returnFocus = document.activeElement;
   const gallery = Array.isArray(items) && items.length > 0 ? items : [file];
   state.lightboxItems = gallery;
@@ -3561,6 +3571,7 @@ function bootstrapFailurePresentation2(error, online = true) {
   };
 }
 function clearBootstrapStatus2() {
+  if (els.runStatus.textContent === "连接中") applyIdleRunStatus();
   if (state.connectionState === "connecting" && !state.currentSessionId) {
     setConnectionState2("idle");
   }
@@ -4010,6 +4021,38 @@ function updateRunStatusTone3() {
   els.runStatus.dataset.tone = tone;
 }
 function bindEvents3() {
+  let lastPicture = "";
+  let lastContext = "";
+  function putDraft(prompt, picture) {
+    if (state.turnSubmitting) return false;
+    if (picture && picture.id === lastPicture) return true;
+    const keep = state.attachments.filter((item) => item.id !== lastPicture);
+    const images = keep.filter((item) => item.type !== "document");
+    if (picture && (images.length >= MAX_IMAGE_ATTACHMENTS || picture.size + images.reduce((n, image) => n + (image.size ?? 0), 0) > 24 * 1024 * 1024)) {
+      showError("图片总量超限，请移除部分附件后重新附图。");
+      return true;
+    }
+    const current = els.promptInput.value;
+    const draft = lastContext && (current === lastContext || current.startsWith(lastContext + "\n")) ? current.slice(lastContext.length).trimStart() : current;
+    state.attachments = keep;
+    if (picture) {
+      state.attachments.push({
+        ...picture,
+        type: "image",
+        previewUrl: "data:" + picture.mimeType + ";base64," + picture.data
+      });
+    }
+    lastPicture = picture?.id ?? "";
+    lastContext = prompt;
+    els.promptInput.value = prompt + "\n\n" + draft;
+    renderAttachmentStrip();
+    els.promptInput.dispatchEvent(new Event("input", { bubbles: true }));
+    els.promptInput.focus();
+    return true;
+  }
+  if (document.documentElement.classList.contains("taxamask-embed")) {
+    Object.assign(window, { taxaMaskDraft: putDraft });
+  }
   bindThreadScrollbar();
   els.refreshSessions.addEventListener("click", () => loadSessions({ feedback: true }));
   els.sessionSearch?.addEventListener("input", () => {
@@ -4080,9 +4123,22 @@ function bindEvents3() {
   });
   els.promptInput.addEventListener("paste", async (event) => {
     const files = Array.from(event.clipboardData?.files ?? []).filter((file) => classifyComposerFile(file) === "image");
-    if (files.length === 0) {
+    const context = (event.clipboardData?.getData("text/plain") ?? "").replace(/\r\n/g, "\n");
+    if (context.startsWith("这是从 TaxaMask 工作台") || context.startsWith("This is live context from the TaxaMask workbench")) {
+      event.preventDefault();
+      const file = files[0];
+      if (file && file.size > MAX_IMAGE_ATTACHMENT_BYTES) {
+        showError("剪贴板图片超过 8 MiB，请缩小后再试。");
+        return;
+      }
+      try {
+        if (!putDraft(context, file ? await readImageAttachment(file) : null)) showError("正在发送，请稍后重新粘贴。");
+      } catch {
+        showError("读取剪贴板图片失败，请重新粘贴。");
+      }
       return;
     }
+    if (files.length === 0) return;
     event.preventDefault();
     await addAttachmentFiles(files);
   });
@@ -4530,7 +4586,7 @@ function applyGoalSnapshot(goal, options = {}) {
   renderGoalControls2();
   syncPromptPlaceholder();
 }
-var DEFAULT_PROMPT_PLACEHOLDER = "输入任务需求，例如：整理这批实验数据并生成一份简洁报告";
+var DEFAULT_PROMPT_PLACEHOLDER = "输入任务，例如整理实验数据并生成报告";
 function syncPromptPlaceholder() {
   if (!els.promptInput) return;
   els.promptInput.placeholder = DEFAULT_PROMPT_PLACEHOLDER;
@@ -5056,20 +5112,18 @@ function setConnectionState2(next) {
   state.connectionState = next;
   if (!els.connectionStatus) return;
   const labels = {
-    idle: "本地网关未连接",
-    connecting: "本地网关连接中",
-    connected: "本地网关已连接",
-    reconnecting: state.eventReconnectAttempt >= EVENT_RECONNECT_MAX_ATTEMPTS ? "本地网关持续重连中" : `本地网关重连 ${Math.max(1, state.eventReconnectAttempt)}/${EVENT_RECONNECT_MAX_ATTEMPTS}`,
+    idle: "本地服务就绪",
+    connecting: "本地服务连接中",
+    connected: "本地服务已连接",
+    reconnecting: state.eventReconnectAttempt >= EVENT_RECONNECT_MAX_ATTEMPTS ? "本地服务持续重连中" : `本地服务重连 ${Math.max(1, state.eventReconnectAttempt)}/${EVENT_RECONNECT_MAX_ATTEMPTS}`,
     offline: "Dashboard 连接中断",
-    unavailable: "本地网关未连接",
-    error: "本地网关异常",
-    stale: "本地网关连接过期"
+    unavailable: "本地服务不可用",
+    error: "本地服务异常",
+    stale: "本地连接过期"
   };
-  const configured = state.gatewayConfig?.apiKeyConfigured === true || (state.gatewayProfiles ?? []).some((profile) => profile.apiKeyConfigured === true && profile.credentialSelectionRequired !== true);
-  const displayState = next === "idle" && configured ? "connected" : next;
-  const label = labels[displayState] ?? labels.idle;
-  els.connectionStatus.dataset.state = displayState;
-  els.connectionStatus.title = `仅此电脑可打开，文件访问按当前权限执行。${label}。${next === "idle" && configured ? "凭据已配置，尚未验证上游请求。" : ""}点击重新连接`;
+  const label = labels[next] ?? labels.unavailable;
+  els.connectionStatus.dataset.state = next;
+  els.connectionStatus.title = `${label}。仅表示本机 Dashboard 状态，模型可用性请在设置中测试。点击重新连接`;
   els.connectionStatus.setAttribute("aria-label", `${label}，点击重新连接`);
   const text = els.connectionStatus.querySelector(".connection-label");
   if (text) text.textContent = label;
@@ -5079,7 +5133,7 @@ function setConnectionState2(next) {
     if (state.running) els.runStatus.textContent = "连接中断 · 任务状态未知";
     announceStatus(uncertain);
   } else if (next === "connected" && ["offline", "unavailable", "error", "reconnecting", "stale"].includes(previous)) {
-    announceStatus("本地网关已重新连接");
+    announceStatus("本地服务已重新连接");
   }
 }
 function resetEventReplayState() {
@@ -7172,7 +7226,7 @@ function modelSettingsHtml6() {
       </div>
       ${settingsFeedbackHtml6()}
       <div class="settings-profile-list">
-        ${providerRouteGroups(profiles).map((group) => `<div class="settings-source-group"><h3>${escapeHtml(group.label)}</h3>${group.profiles.map((profile) => settingsGatewayProfileHtml6(profile)).join("")}</div>`).join("") || `<div class="settings-empty">尚未保存模型来源</div>`}
+        ${profiles.map(settingsGatewayProfileHtml6).join("") || `<div class="settings-empty">尚未保存模型来源</div>`}
       </div>
     </section>
     <section class="settings-section" aria-labelledby="settings-models-title">
@@ -7424,7 +7478,7 @@ function settingsGatewayProfileHtml6(profile) {
   const count = Number.isFinite(profile.modelCount) ? profile.modelCount : profile.models?.length ?? 0;
   return `
     <div class="settings-profile-row${inspected ? " active" : ""}${confirmingDelete ? " confirming-delete" : ""}">
-      <span class="settings-source-indicator" aria-hidden="true"></span>
+      <span class="settings-source-indicator" aria-hidden="true">${inspected ? "›" : ""}</span>
       <div class="settings-row-main">
         <strong>${escapeHtml(providerRouteLabel(profile))}</strong>
         <span>${escapeHtml(profile.gatewayUrl || profile.id)}</span>
@@ -7485,7 +7539,7 @@ function settingsModelHtml6(model, profile, modelCount) {
           <span>上下文</span>
           <input name="contextTokens" inputmode="numeric" pattern="[0-9]*" data-action="save-model-context" data-model-id="${escapeAttribute(model.id)}" data-profile-id="${escapeAttribute(profile?.id || "")}" data-save-target="${escapeAttribute(contextScope)}" data-saved-value="${escapeAttribute(contextValue)}" value="${escapeAttribute(contextValue)}" placeholder="例如 400000" aria-label="${escapeAttribute(`${model.label || model.id} 的上下文窗口`)}" title="${escapeAttribute(contextTitle)}"${contextLocked ? " disabled" : ""} />
         </label>
-        ${testResult?.message ? `<small class="settings-model-test ${escapeAttribute(testResult.tone)}">${escapeHtml(testResult.message)}</small>` : ""}
+        <small class="settings-model-test ${escapeAttribute(testResult?.tone || "")}">${escapeHtml(testResult?.message || "未测试")}</small>
       </div>
       <div class="settings-row-actions">
         <button type="button" data-action="test-model" data-model-id="${escapeAttribute(model.id)}" data-profile-id="${escapeAttribute(profile?.id || "")}" title="发送一张程序内小图，并探测这条路线接受的思考档位。确认的能力将保存到模型配置，未确认的能力保持原配置。可能产生少量用量。" ${testBusy || state.settingsRefreshing || state.running ? "disabled" : ""}>${testing ? "测试中" : "测试"}</button>
@@ -10186,6 +10240,7 @@ function sourceBadge8(source) {
 var TOOL_LABELS = Object.freeze({
   tool_result_read: "读取工具证据",
   read_file: "读取文件",
+  read_image: "查看图片",
   list_files: "列出文件",
   glob: "查找文件",
   grep: "搜索文本",
@@ -10275,6 +10330,7 @@ function formatContextUsage5(context) {
 }
 function firstFiniteNumber9(...values) {
   for (const value of values) {
+    if (value == null || typeof value === "string" && !value.trim()) continue;
     const number = Number(value);
     if (Number.isFinite(number)) {
       return number;
@@ -10283,8 +10339,8 @@ function firstFiniteNumber9(...values) {
   return null;
 }
 function formatTokenCount9(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) {
+  const number = firstFiniteNumber9(value);
+  if (number === null) {
     return "--";
   }
   if (number >= 1e6) {
@@ -11868,7 +11924,7 @@ function bindRichContent2(node, options = {}) {
         rawUrl: item.dataset.imageRawUrl || imagePreviewUrl10(item.dataset.imageSrc ?? "")
       })).filter((item) => item.rawUrl);
       const index = Math.max(0, imageButtons.indexOf(button));
-      showImageLightbox2({
+      showImageLightbox({
         name: button.dataset.imageAlt || "图片预览",
         rawUrl: button.dataset.imageRawUrl || imagePreviewUrl10(button.dataset.imageSrc ?? "")
       }, items, index);
@@ -12597,7 +12653,7 @@ export {
   showError,
   showGoalConfirm3 as showGoalConfirm,
   showGoalTextPanel3 as showGoalTextPanel,
-  showImageLightbox2 as showImageLightbox,
+  showImageLightbox,
   showModelConfigPanel5 as showModelConfigPanel,
   showNotice2 as showNotice,
   showPermissionConfirm3 as showPermissionConfirm,

@@ -11,6 +11,12 @@ import { sameTranscriptSlice } from "../../src/dashboard/runtime/session-records
 import { taxamaskSourceWriteDecision } from "../../src/permissions/taxamask-source-guard.ts";
 import { loadSkills } from "../../src/skills/registry.ts";
 import { BUILT_IN_TOOLS } from "../../src/tools/definitions.ts";
+import { readImageTool } from "../../src/tools/file-tools.ts";
+import { createToolImageInput } from "../../src/core/visual-evidence.ts";
+import { savedAttachmentPaths, withAttachmentContext } from "../../src/core/session-messages.ts";
+import { toolResultBudget } from "../../src/core/tool-delivery.ts";
+import { createQuickSources } from "../../src/core/quick-turn.ts";
+import { restoreAttachmentContext } from "../../src/core/session-resume.ts";
 import { formatToolResultForModel } from "../../src/tools/result-view.ts";
 import { bundledRgCandidates, rgSearchTool, toWindowsPathIfWslMount, wslWindowsRgCandidates } from "../../src/tools/rg-tools.ts";
 import { parseBingHtml, parseWikipediaQueryJson, wikipediaLanguageForQuery } from "../../src/tools/web-tools.ts";
@@ -62,11 +68,60 @@ function fakeClassList() {
   };
 }
 
-test("package version and engines match the TaxaMask 2.0 TypeScript embed", async () => {
+test("package version and engines match the TaxaMask 2.2 TypeScript embed", async () => {
   const pkg = JSON.parse(await fs.readFile(path.join(PACKAGE_ROOT, "package.json"), "utf8"));
-  assert.equal(pkg.version, "2.0.36-taxamask.1");
+  assert.equal(pkg.version, "2.2.1-taxamask.1");
   assert.equal(pkg.engines.node, ">=22.18");
   assert.equal(pkg.bin["ant-code"], "./src/cli/index.ts");
+});
+
+test("read_image supplies the next visual turn without leaking pixels into the result", async t => {
+  const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "taxamask-visual-"));
+  t.after(() => fs.rm(cwd, { recursive: true, force: true }));
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+  await fs.writeFile(path.join(cwd, "part.png"), Buffer.from(png, "base64"));
+  const images = createToolImageInput();
+  const config = { modelAlias: "gpt-4o", models: [{ id: "gpt-4o", modalities: ["text", "image"] }] };
+  const input = { cwd, config, path: "part.png", onToolImage: images.add };
+  assert.ok(BUILT_IN_TOOLS.some(tool => tool.name === "read_image"));
+  const result = await readImageTool(input);
+  assert.ok(!JSON.stringify(result).includes(png));
+  assert.ok(JSON.stringify(images.take()).includes(png));
+  assert.equal(images.take(), undefined);
+  await fs.writeFile(path.join(cwd, "bad.png"), "not an image");
+  await assert.rejects(readImageTool({ ...input, path: "bad.png" }), { code: "UNSUPPORTED_IMAGE_TYPE" });
+  await assert.rejects(readImageTool({ ...input, path: "../outside.png" }));
+});
+
+test("saved uploads remain available to the model without arbitrary paths or raw bytes", () => {
+  const context = savedAttachmentPaths([
+    { type: "document", path: "ant-code-uploads/a.pdf", data: "raw" },
+    { type: "image", path: "ant-code-uploads/../outside.png" }
+  ]);
+  assert.equal(context, "Saved document: ant-code-uploads/a.pdf");
+  const restored = withAttachmentContext({ role: "user", content: "continue", attachmentContext: context });
+  assert.deepEqual(restored.content, [{ type: "text", text: "continue" }, { type: "text", text: context }]);
+  const user = { role: "user", content: "continue" };
+  const transcript = [{ ...user, attachments: [{ type: "document", name: "a.pdf", path: "ant-code-uploads/a.pdf" }] }];
+  assert.deepEqual(restoreAttachmentContext([user], transcript), [restored]);
+});
+
+test("tool evidence shares the available request space and honors explicit limits", () => {
+  const window = { maxBytes: 100000, maxTokens: 25000 };
+  const small = toolResultBudget(window, { tokens: 20000, bytes: 80000 }, 4);
+  assert.equal(small, 2500);
+  assert.equal(toolResultBudget(window, { tokens: 0, bytes: 0 }, 4, 2048), 2048);
+});
+
+test("quick fetch cites a passage once within the shared tool budget", async () => {
+  const content = "The worker has a twelve-segmented antenna.";
+  const sources = createQuickSources();
+  const view = await sources.deliver("web_fetch", {}, { ok: true, result: {
+    ok: true, content, url: "https://example.org/study"
+  } }, 512, async () => ({ content, bytes: Buffer.byteLength(content), truncated: false }));
+  assert.equal(view.content, "[source:1] " + content);
+  assert.ok(view.bytes <= 512);
+  assert.match(sources.render("Study [source:1]").sourceAppendix, /example.org/);
 });
 
 test("TaxaMask source-write guard distinguishes source vs adapter writes", () => {
@@ -190,8 +245,8 @@ test("bundled ripgrep resolves to an existing executable instead of a bare rg co
   assert.equal(Array.isArray(result.matches) && result.matches.length > 0, true);
   assert.equal(String(result.command ?? "").startsWith("rg "), true);
   assert.equal(
-    toWindowsPathIfWslMount("/mnt/c/saveproject/LBJ-workspace/Formica-Flow-Latest/AntSleap/main.py"),
-    "C:\\saveproject\\LBJ-workspace\\Formica-Flow-Latest\\AntSleap\\main.py"
+    toWindowsPathIfWslMount("/mnt/c/example/TaxaMask/AntSleap/main.py"),
+    "C:\\example\\TaxaMask\\AntSleap\\main.py"
   );
   const wslCandidates = wslWindowsRgCandidates({
     WSL_DISTRO_NAME: "Ubuntu",

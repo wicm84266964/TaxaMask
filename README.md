@@ -230,6 +230,8 @@ Grayscale image reslicing uses linear interpolation. Mask and label reslicing us
 
 TaxaMask includes the first-party Ant-Code Agent Center under `vendor/ant-code/`. It helps inspect project state, explain errors, review profiles, and make code changes after confirmation.
 
+In each annotation workbench, **Ask Agent** prepares the current workbench context. The adjacent image button adds a copy of the original image, current TIF/CT slice, or visible annotation canvas. Review the thumbnail and remove it if needed before sending. Browser mode uses the system clipboard. Sending stores attachments in the Agent Center workspace under `ant-code-uploads/` and sends image content to the configured model service. Check the provider before sharing unpublished material. Model suggestions require human review.
+
 The Agent Center automatically discovers the bundled general coding/review Skills, the TaxaMask PDF evidence and taxonomy literature Skills, the Chinese-first Paper Distill Skill, and the Windows-oriented Unsloth Studio fine-tuning Skill. Their source repositories, local adaptations, licenses, and validation commands are recorded in `skills/EMBEDDED_SKILLS.json`.
 
 On Windows, the Dashboard is embedded in the TaxaMask window. Linux, macOS, and WSL use the same local Dashboard in the system browser by default, avoiding platform-specific Qt WebEngine/OpenGL shutdown problems while keeping projects, sessions, and Agent context on the local machine.

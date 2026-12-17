@@ -729,6 +729,9 @@ class TifWorkbenchViewBuilder:
         top_layout.addWidget(self.heading)
         top_layout.addWidget(self.tif_top_runtime_status_label, 1)
         top_layout.addWidget(self.btn_ask_agent)
+        from .agent_visual import picture_button
+        self.agent_picture = picture_button(self, self.get_agent_context, self.agent_requested.emit, volume=True)
+        top_layout.addWidget(self.agent_picture)
         top_layout.addWidget(self.btn_start_center)
         root.addWidget(top_bar)
 

@@ -16,7 +16,7 @@ import { runHooks } from "../hooks/runner.ts";
 import { loadSkills, readSkill, runSkill } from "../skills/registry.ts";
 import { BUILT_IN_TOOLS } from "./definitions.ts";
 import { documentIntakeTool } from "./document-tools.ts";
-import { editFileTool, globTool, grepTool, listFilesTool, readFileTool, writeFileTool } from "./file-tools.ts";
+import { editFileTool, globTool, grepTool, listFilesTool, readFileTool, readImageTool, writeFileTool } from "./file-tools.ts";
 import {
   gitAddTool,
   gitBranchListTool,
@@ -38,7 +38,8 @@ import {
   markVisualEvidenceStatus,
   normalizeEvidenceIds,
   pendingVisualEvidence,
-  resolveVisualEvidence
+  resolveVisualEvidence,
+  type ToolImagePayload
 } from "../core/visual-evidence.ts";
 import {
   networkHostsForWebTool,
@@ -52,6 +53,7 @@ import { collectShellArtifacts } from "./artifacts.ts";
 import { createWorkflowState, planUpdateTool, recordFileChange, recordValidation, todoReadTool, todoWriteTool } from "./workflow-tools.ts";
 const HANDLERS = Object.freeze({
   read_file: readFileTool,
+  read_image: readImageTool,
   list_files: listFilesTool,
   glob: globTool,
   grep: grepTool,
@@ -206,9 +208,12 @@ export type ToolRuntimeOptions = {
     definition: Record<string, unknown>;
   }) => boolean | Promise<boolean>;
   askUser?: (input: Record<string, unknown>) => Promise<Record<string, unknown>> | Record<string, unknown>;
+  projectWorkSummary?: string;
+  collectBackgroundResults?: boolean;
   onBackgroundAgentEvent?: (event: Record<string, unknown>) => void | Promise<void>;
   onBackgroundTerminalEvent?: (event: Record<string, unknown>) => void | Promise<void>;
   visualEvidence?: import("../core/visual-evidence.ts").VisualEvidenceStore | null;
+  onToolImage?: (image: ToolImagePayload) => boolean;
   readToolEvidence?: (input: Record<string, unknown>) => Promise<unknown>;
 };
 
@@ -217,6 +222,7 @@ export function createToolRuntime(options: ToolRuntimeOptions) {
   const workflowState = options.workflowState ?? createWorkflowState();
 
   return {
+    captureToolInput: options.projectWorkSummary !== undefined,
     cwd: options.cwd,
     config: options.config,
     parentSessionId: options.parentSessionId,
@@ -465,6 +471,7 @@ export function createToolRuntime(options: ToolRuntimeOptions) {
             ? options.onBackgroundTerminalEvent
             : undefined,
           signal: options.signal,
+          onToolImage: options.onToolImage,
           policy: {
             ...(options.policy ?? EMPTY_POLICY),
             approved: approvedByUser,
@@ -1315,6 +1322,7 @@ async function runAgentTool(options: ToolRuntimeOptions, input: Record<string, u
     writeScope: input.writeScope,
     acceptance: input.acceptance,
     contextPack: isPlainObject(input.contextPack) ? input.contextPack : undefined,
+    projectWorkSummary: options.projectWorkSummary,
     query: String(input.query ?? ""),
     visualEvidence: resolveAgentVisualEvidence(options, profile, input)
   });
@@ -1446,6 +1454,7 @@ async function startBackgroundAgentTool(
     writeScope: input.writeScope,
     acceptance: input.acceptance,
     contextPack: isPlainObject(input.contextPack) ? input.contextPack : undefined,
+    projectWorkSummary: options.projectWorkSummary,
     query: String(input.query ?? ""),
     visualEvidence: resolveAgentVisualEvidence(options, profile, input)
   });
@@ -1476,6 +1485,12 @@ async function startBackgroundAgentTool(
       wakeParent,
       wakeReason
     }))
+    .catch((error: unknown) => {
+      if (!options.collectBackgroundResults) throw error;
+      return notifyBackgroundAgentEvent(options, {
+        type: "subagent_delivery_failed", taskId, message: String(error)
+      });
+    })
     .finally(() => {
       unregister();
     });
@@ -1518,6 +1533,7 @@ async function finalizeBackgroundAgentTool(options: ToolRuntimeOptions, state: {
     value && typeof value === "object" ? value as GroupUpdateResult : {}
   );
   let groupResult = asGroupUpdate(await groupStore.readGroup(state.groupId));
+  if (options.collectBackgroundResults && !groupResult.group) throw new Error("找不到后台任务组");
   if (!groupResult.ok) {
     return;
   }
@@ -1535,6 +1551,7 @@ async function finalizeBackgroundAgentTool(options: ToolRuntimeOptions, state: {
     summary: summary.summary
   };
   groupResult = asGroupUpdate(await groupStore.updateGroup(state.groupId, patch));
+  if (!groupResult.ok && options.collectBackgroundResults) throw new Error("无法更新后台任务组");
   if (!groupResult.ok) {
     return;
   }
@@ -1567,6 +1584,18 @@ async function finalizeBackgroundAgentTool(options: ToolRuntimeOptions, state: {
     completed: summary.completed,
     summary: summary.summary
   });
+  // A managed session consumes each member exactly once, including late siblings of an "any" group.
+  if (options.collectBackgroundResults) {
+    const child = tasks.find((task) => task.id === state.taskId);
+    if (!child) throw new Error("找不到子智能体回传记录");
+    await notifyBackgroundAgentEvent(options, {
+      type: "subagent_delivery", taskId: state.taskId, status: child.status,
+      title: child.title, summary: child.outputSummary || child.output || child.latestProgress,
+      wakePrompt: buildSubagentGroupWakePrompt({ group: { id: group.id, parentSessionId: group.parentSessionId, wakeReason: group.wakeReason }, tasks: [child],
+        maxBytes: options.config?.agents?.backgroundWakeup?.maxWakeSummaryBytes })
+    });
+    return;
+  }
   if (!group || !shouldQueueWakePrompt(group, summary)) {
     return;
   }

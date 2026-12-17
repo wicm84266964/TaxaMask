@@ -1,7 +1,7 @@
 import { inferModelSupportsImages } from "../../model-gateway/vision-capabilities.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { preferPrefixedCatalog } from "../../model-gateway/reasoning-capabilities.ts";
-import { providerRouteGroups, providerRouteLabel } from "./model-groups.ts";
+import { providerRouteLabel } from "./model-groups.ts";
 import { hydrateRichContent } from "./rich-renderers.ts";
 import { visibleTranscriptRole } from "./transcript.ts";
 import { MANUAL_AGENT_MODEL_VALUE, state, els, MODE_DESCRIPTIONS, LOCAL_FILE_EXTENSIONS, FILE_REFERENCE_PATTERN, TRANSCRIPT_DOM_LIMIT, EVENT_STALE_AFTER_MS, EVENT_CONNECT_TIMEOUT_MS, EVENT_RECONNECT_MAX_ATTEMPTS, DASHBOARD_REQUEST_TIMEOUT_MS, DASHBOARD_API_VERSION, DASHBOARD_LIFECYCLE_TIMEOUT_MS, DASHBOARD_SHUTDOWN_TIMEOUT_MS, DASHBOARD_INTERRUPT_TIMEOUT_MS, MAX_IMAGE_ATTACHMENTS, MAX_IMAGE_ATTACHMENT_BYTES, CURRENT_SESSION_STORAGE_KEY, DASHBOARD_CLIENT_STORAGE_KEY, PREVIEW_WIDTH_STORAGE_KEY, PREVIEW_WIDTH_DEFAULT, PREVIEW_WIDTH_MIN, PREVIEW_WIDTH_MAX, PREVIEW_WORKSPACE_MIN , emptySessionStatus, emptyBackgroundSubagent } from "./app-core.ts";
@@ -104,7 +104,7 @@ export function modelSettingsHtml() {
       </div>
       ${settingsFeedbackHtml()}
       <div class="settings-profile-list">
-        ${providerRouteGroups(profiles).map((group) => `<div class="settings-source-group"><h3>${escapeHtml(group.label)}</h3>${group.profiles.map((profile) => settingsGatewayProfileHtml(profile)).join("")}</div>`).join("") || `<div class="settings-empty">尚未保存模型来源</div>`}
+        ${profiles.map(settingsGatewayProfileHtml).join("") || `<div class="settings-empty">尚未保存模型来源</div>`}
       </div>
     </section>
     <section class="settings-section" aria-labelledby="settings-models-title">
@@ -380,7 +380,7 @@ export function settingsGatewayProfileHtml(profile: DashboardGatewayProfile) {
   const count = Number.isFinite(profile.modelCount) ? profile.modelCount : profile.models?.length ?? 0;
   return `
     <div class="settings-profile-row${inspected ? " active" : ""}${confirmingDelete ? " confirming-delete" : ""}">
-      <span class="settings-source-indicator" aria-hidden="true"></span>
+      <span class="settings-source-indicator" aria-hidden="true">${inspected ? "›" : ""}</span>
       <div class="settings-row-main">
         <strong>${escapeHtml(providerRouteLabel(profile))}</strong>
         <span>${escapeHtml(profile.gatewayUrl || profile.id)}</span>
@@ -458,7 +458,7 @@ export function settingsModelHtml(model: DashboardModelOption, profile: Dashboar
           <span>上下文</span>
           <input name="contextTokens" inputmode="numeric" pattern="[0-9]*" data-action="save-model-context" data-model-id="${escapeAttribute(model.id)}" data-profile-id="${escapeAttribute(profile?.id || "")}" data-save-target="${escapeAttribute(contextScope)}" data-saved-value="${escapeAttribute(contextValue)}" value="${escapeAttribute(contextValue)}" placeholder="例如 400000" aria-label="${escapeAttribute(`${model.label || model.id} 的上下文窗口`)}" title="${escapeAttribute(contextTitle)}"${contextLocked ? " disabled" : ""} />
         </label>
-        ${testResult?.message ? `<small class="settings-model-test ${escapeAttribute(testResult.tone)}">${escapeHtml(testResult.message)}</small>` : ""}
+        <small class="settings-model-test ${escapeAttribute(testResult?.tone || "")}">${escapeHtml(testResult?.message || "未测试")}</small>
       </div>
       <div class="settings-row-actions">
         <button type="button" data-action="test-model" data-model-id="${escapeAttribute(model.id)}" data-profile-id="${escapeAttribute(profile?.id || "")}" title="发送一张程序内小图，并探测这条路线接受的思考档位。确认的能力将保存到模型配置，未确认的能力保持原配置。可能产生少量用量。" ${testBusy || state.settingsRefreshing || state.running ? "disabled" : ""}>${testing ? "测试中" : "测试"}</button>

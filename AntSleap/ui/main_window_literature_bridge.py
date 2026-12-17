@@ -351,6 +351,8 @@ class MainWindowLiteratureBridgeMixin:
         self.log(tr("Applied literature description for {0}.", self.current_lang).format(clean_part))
 
     def _ensure_workbench_description_visible(self):
+        if hasattr(self, "workbench_heading"):
+            self.workbench_heading.right.setChecked(True)
         if hasattr(self, "workbench_inspector_tabs"):
             self.workbench_inspector_tabs.setMinimumWidth(260)
             self.workbench_inspector_tabs.setCurrentWidget(self.workbench_inspector_current_image_page)

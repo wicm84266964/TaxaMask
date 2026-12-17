@@ -1036,6 +1036,105 @@ QSplitter::handle:vertical {
 QSplitter::handle:hover {
     background-color: %BORDER_STRONG%;
 }
+
+/* Shared annotation surfaces. Leave the start and processing pages alone. */
+QWidget#imageWorkbench, QWidget#instanceWorkbench {
+    background: %BG%;
+}
+QWidget#imageWorkbench QWidget#workbenchCenterPanel,
+QWidget#instanceWorkbench QWidget#workbenchCenterPanel,
+QWidget#workbenchToolbarProjectPanel, QWidget#workbenchToolbarFlowPanel {
+    background: transparent;
+    border: none;
+}
+QWidget#workbenchTopBar, QWidget#instanceTopBar, QWidget#deskImageBar,
+QWidget#workbenchLibraryPanel, QWidget#instanceLibraryPanel,
+QWidget#workbenchToolStrip, QWidget#instanceToolStrip, QWidget#instanceReviewBar {
+    background: %SURFACE%;
+    border: 1px solid %BORDER%;
+    border-radius: 8px;
+}
+QWidget#workbenchCanvasShell, QWidget#instanceCanvasShell {
+    background: %BG%;
+    border: 1px solid %BORDER%;
+    border-radius: 8px;
+}
+QLabel#deskTitle {
+    color: %TEXT%;
+    font-size: 12pt;
+    font-weight: 700;
+    padding-left: 10px;
+    border-left: 3px solid %ACCENT%;
+}
+QToolButton#deskIconButton {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 0;
+}
+QToolButton#deskIconButton:checked {
+    background: %ACCENT_SOFT%;
+}
+QToolButton#deskIconButton:hover, QToolButton#deskIconButton:focus {
+    background: %HOVER%;
+    border-color: %BORDER_STRONG%;
+}
+QToolButton#deskIconButton:pressed {
+    background: %SELECTION%;
+    border-color: %ACCENT%;
+}
+QLabel#deskFilename, QLabel#instanceStatus, QLabel#instanceToolHint {
+    color: %TEXT_SOFT%;
+    font-size: 10pt;
+}
+QWidget#imageWorkbench QLabel#HeaderLabel, QWidget#instanceWorkbench QLabel#HeaderLabel {
+    color: %TEXT%;
+    padding: 2px 0;
+    margin: 0;
+    border: none;
+    font-weight: 700;
+}
+QWidget#workbenchToolStrip QRadioButton, QWidget#instanceToolStrip QRadioButton {
+    padding: 5px 9px;
+    border-radius: 6px;
+    background: transparent;
+    border-color: transparent;
+}
+QWidget#workbenchToolStrip QRadioButton:hover, QWidget#instanceToolStrip QRadioButton:hover {
+    background: %HOVER%;
+    border-color: %BORDER_STRONG%;
+}
+QWidget#workbenchToolStrip QRadioButton:checked, QWidget#instanceToolStrip QRadioButton:checked {
+    background: %ACCENT%;
+    border-color: %ACCENT%;
+    color: %ON_ACCENT%;
+}
+QWidget#imageWorkbench QTabBar::tab, QWidget#instanceWorkbench QTabBar::tab,
+QWidget#tifWorkbenchRoot QTabBar::tab {
+    padding: 8px 7px;
+    margin-right: 1px;
+    font-size: 10pt;
+    background: %SURFACE%;
+    color: %TEXT_SOFT%;
+    border-radius: 0;
+    border: none;
+    border-bottom: 2px solid %BORDER%;
+}
+QWidget#imageWorkbench QTabBar::tab:hover, QWidget#instanceWorkbench QTabBar::tab:hover,
+QWidget#tifWorkbenchRoot QTabBar::tab:hover {
+    background: %HOVER%;
+}
+QWidget#imageWorkbench QTabBar::tab:selected, QWidget#instanceWorkbench QTabBar::tab:selected,
+QWidget#tifWorkbenchRoot QTabBar::tab:selected {
+    color: %TEXT%;
+    background: %ACCENT_SOFT%;
+    border-bottom: 2px solid %ACCENT%;
+}
+QWidget#imageWorkbench QListWidget::item, QWidget#instanceWorkbench QListWidget::item,
+QTreeWidget#workbenchPartTree::item {
+    padding: 6px;
+    margin: 1px;
+}
 """
 
 

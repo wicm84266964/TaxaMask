@@ -847,6 +847,13 @@ class TifWorkbenchWidget(QWidget):
         self.render_current_slice()
 
     def _update_texts(self):
+        from .workbench_controls import describe
+        self.heading.title.setText(tt("TIF / CT volume annotation", self.lang))
+        self.heading.set_language(self.lang)
+        describe(self.slice_previous, tt("Previous slice", self.lang))
+        describe(self.slice_next, tt("Next slice", self.lang))
+        describe(self.slice_fit, tt("Fit slice to view", self.lang))
+        describe(self.slice_label, tt("Enter a slice number and press Enter", self.lang))
         for title, label in getattr(self, "_panel_title_labels", {}).values():
             label.setText(tt(title, self.lang))
         for title, label in getattr(self, "_section_title_labels", {}).values():
@@ -2060,7 +2067,18 @@ class TifWorkbenchWidget(QWidget):
         if self.image_volume is None:
             return
         axis, slice_index = self._active_slice_position()
-        self.slice_label.setText(f"{slice_index + 1} / {self._slice_count_for_axis(axis)}")
+        self._sync_slice_number(slice_index + 1, self._slice_count_for_axis(axis))
+
+    def _sync_slice_number(self, number, count):
+        # The user sees 1..N. Only the slider drives the zero-based render path.
+        from PySide6.QtCore import QSignalBlocker
+        with QSignalBlocker(self.slice_label):
+            if self.slice_label.maximum() != count:
+                self.slice_label.setRange(1 if count else 0, count)
+                self.slice_label.setSuffix(f" / {count}")
+            self.slice_label.setValue(number)
+        self.slice_previous.setEnabled(number > 1)
+        self.slice_next.setEnabled(number < count)
 
     def on_slice_axis_changed(self):
         axis = self.slice_axis_combo.currentData() or "z"
@@ -2133,9 +2151,7 @@ class TifWorkbenchWidget(QWidget):
         for widget in (
             self.slice_axis_label,
             self.slice_axis_combo,
-            self.slice_prefix_label,
-            self.slice_slider,
-            self.slice_label,
+            self.slice_bar,
             self.volume_sample_label,
             self.volume_sample_slider,
             self.volume_clarity_check,
@@ -2956,6 +2972,7 @@ class TifWorkbenchWidget(QWidget):
 
     def _set_slice_review_available(self, available):
         available = bool(available)
+        self.slice_bar.setEnabled(available)
         if hasattr(self, "slice_slider"):
             self.slice_slider.setEnabled(available)
         if hasattr(self, "slice_axis_combo"):
@@ -2969,7 +2986,7 @@ class TifWorkbenchWidget(QWidget):
             self.slice_slider.setValue(0)
             self.slice_slider.blockSignals(False)
         if hasattr(self, "slice_label"):
-            self.slice_label.setText("0 / 0")
+            self._sync_slice_number(0, 0)
         self.canvas.reset_view()
         self.canvas.setText(str(message or self._slice_unavailable_message()))
 
@@ -3759,7 +3776,9 @@ class TifWorkbenchWidget(QWidget):
         )
 
     def _apply_soft_style(self):
+        from .workbench_controls import refresh_workbench_icons
         self.setStyleSheet(build_tif_workbench_stylesheet(self.current_theme))
+        refresh_workbench_icons(self, self.current_theme)
 
     def set_theme(self, theme):
         self.current_theme = normalize_theme(theme)
@@ -3846,7 +3865,7 @@ class TifWorkbenchWidget(QWidget):
         self.slice_slider.setValue(position)
         self.slice_slider.blockSignals(False)
         self._slice_positions[axis] = position
-        self.slice_label.setText(f"{position + 1} / {count}")
+        self._sync_slice_number(position + 1, count)
 
     def _active_slice_position(self):
         axis = self._current_slice_axis()
@@ -3933,6 +3952,8 @@ class TifWorkbenchWidget(QWidget):
             self.current_part_id = ""
             self.current_part = None
             self.current_reslice_id = ""
+            if self.task_tabs.currentWidget() is self.part_task_page:
+                self.task_tabs.setCurrentWidget(self.display_task_page)
             self.canvas.setText(tt("No specimens in this TIF project", self.lang))
             self.status_label.setText("")
             self.metadata_label.setText("")

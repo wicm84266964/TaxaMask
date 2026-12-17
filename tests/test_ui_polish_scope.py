@@ -1630,6 +1630,45 @@ class UiPolishScopeTests(unittest.TestCase):
         finally:
             dialog.deleteLater()
 
+    def test_workbench_sidebar_controls_and_image_navigation(self):
+        from PySide6.QtTest import QTest
+        window = self.make_main_window()
+        try:
+            paths = [str(Path(self.temp_dir.name) / f"sample_{i}.png") for i in range(2)]
+            for path in paths:
+                image = QImage(400, 200, QImage.Format_RGB32)
+                image.fill(0xff808080)
+                self.assertTrue(image.save(path))
+            self.project_manager.project_data["images"] = paths
+            window.enter_image_workflow()
+            window.resize(1280, 780)
+            window.show()
+            window.activateWindow()
+            window.refresh_file_list()
+            window.file_list.setCurrentRow(0)
+            self.app.processEvents()
+            window.image_bar.next.click()
+            self.assertEqual(window.current_image, paths[1])
+            window.image_bar.previous.click()
+            self.assertEqual(window.current_image, paths[0])
+            self.assertEqual(window.image_bar.filename.toolTip(), "sample_0.png")
+            width = window.canvas.width()
+            QTest.keyClick(window.canvas, Qt.Key_F6)
+            QTest.keyClick(window.canvas, Qt.Key_F7)
+            self.app.processEvents()
+            self.assertGreater(window.canvas.width(), width)
+            for index in (0, 2):
+                self.assertTrue(window.workbench_splitter.widget(index).isHidden())
+            window.workbench_heading.left.click()
+            window.workbench_heading.right.click()
+            self.app.processEvents()
+            self.assertTrue(window.file_list.isVisible())
+            self.assertTrue(window.workbench_inspector_tabs.isVisible())
+            self.assertEqual(window.current_image, paths[0])
+        finally:
+            window.hide()
+            window.deleteLater()
+
     def test_main_window_exposes_workbench_polish_hierarchy(self):
         window = self.make_main_window()
 

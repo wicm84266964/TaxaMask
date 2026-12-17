@@ -286,7 +286,7 @@ class UiLocalizationTests(unittest.TestCase):
         widget.change_language("zh")
         self.assertEqual(widget.config_group.title(), "全局设置 (LLM / API)")
         self.assertEqual(widget.btn_start_center.text(), "启动中心")
-        self.assertEqual(widget.btn_ask_agent.text(), "询问 Agent")
+        self.assertEqual(widget.btn_ask_agent.text(), "带上当前材料处理状态询问助手")
         self.assertEqual(widget.btn_toggle_advanced.text(), "显示高级配置")
         self.assertEqual(widget.btn_restore_interrupted_run.text(), "恢复中断运行参数")
         self.assertEqual(widget.util_group.title(), "3. 数据工具")

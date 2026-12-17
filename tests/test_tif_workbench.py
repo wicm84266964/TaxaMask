@@ -4595,6 +4595,31 @@ class TifWorkbenchTests(unittest.TestCase):
                 widget.close_project()
                 widget.deleteLater()
 
+    def test_workbench_slice_number_navigation_and_axis_sync(self):
+        from PySide6.QtTest import QTest
+        with tempfile.TemporaryDirectory() as tmp:
+            widget = self._make_volume_widget(Path(tmp), z_count=15)
+            try:
+                self.assertFalse(widget.slice_previous.isEnabled())
+                widget.slice_next.click()
+                self.assertEqual(widget.slice_label.text(), "2 / 15")
+                widget.slice_label.selectAll()
+                QTest.keyClicks(widget.slice_label, "15")
+                self.assertEqual(widget.slice_slider.value(), 1)
+                QTest.keyClick(widget.slice_label, Qt.Key_Return)
+                self.assertEqual(widget.slice_slider.value(), 14)
+                self.assertFalse(widget.slice_next.isEnabled())
+                widget.slice_previous.click()
+                self.assertEqual(widget.slice_label.value(), 14)
+                widget.slice_axis_combo.setCurrentIndex(widget.slice_axis_combo.findData("y"))
+                self.assertEqual(widget.slice_label.maximum(), 8)
+                widget.slice_axis_combo.setCurrentIndex(widget.slice_axis_combo.findData("z"))
+                self.assertEqual(widget.slice_label.text(), "14 / 15")
+                self.assertFalse(widget.working_edit_dirty)
+            finally:
+                widget.close_project()
+                widget.deleteLater()
+
     def test_slice_slider_arrow_keys_follow_review_shortcuts(self):
         with tempfile.TemporaryDirectory() as tmp:
             widget = self._make_volume_widget(Path(tmp), z_count=4)

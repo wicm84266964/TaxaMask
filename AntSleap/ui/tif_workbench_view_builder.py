@@ -24,10 +24,11 @@ from PySide6.QtWidgets import (
 )
 
 from .tif_gpu_volume_canvas import GPU_VOLUME_MAX_RAY_STEPS, GPU_VOLUME_MAX_TEXTURE_DIM
-from .tif_workbench_canvas import MirroredStatusLabel, TifSliceCanvas, TifSpecimenTree, TifVolumeCanvas, WheelSafeComboBox, WheelSafeSlider
+from .tif_workbench_canvas import MirroredStatusLabel, TifSliceCanvas, TifSpecimenTree, TifVolumeCanvas, WheelSafeComboBox, WheelSafeSlider, WheelSafeSpinBox
 from .tif_workbench_control_panels import build_right_control_panel
 from .tif_workbench_pages import build_task_pages
 from .tif_workbench_translations import tt
+from .workbench_controls import WorkbenchHeading, icon_button
 
 
 class TifWorkbenchViewBuilder:
@@ -62,7 +63,13 @@ class TifWorkbenchViewBuilder:
         self.slice_slider.sliderReleased.connect(self.on_slice_slider_released)
         self.slice_slider.valueChanged.connect(self.on_slice_slider_changed)
         self.slice_prefix_label = QLabel("Slice")
-        self.slice_label = QLabel("0 / 0")
+        self.slice_label = WheelSafeSpinBox()
+        self.slice_label.setObjectName("tifSliceNumber")
+        self.slice_label.setRange(0, 0)
+        self.slice_label.setSuffix(" / 0")
+        self.slice_label.setButtonSymbols(WheelSafeSpinBox.NoButtons)
+        self.slice_label.setKeyboardTracking(False)
+        self.slice_label.valueChanged.connect(lambda number: self.slice_slider.setValue(number - 1))
         self.slice_axis_combo = WheelSafeComboBox()
         self.slice_axis_combo.setObjectName("tifSliceAxisCombo")
         self._populate_slice_axis_combo()
@@ -702,40 +709,57 @@ class TifWorkbenchViewBuilder:
         self = self.workbench
         self._field_labels = {}
         root = QVBoxLayout(self)
-        root.setContentsMargins(10, 10, 10, 10)
-        root.setSpacing(10)
+        root.setContentsMargins(8, 8, 8, 8)
+        root.setSpacing(8)
+        splitter = QSplitter(Qt.Horizontal)
+        splitter.setChildrenCollapsible(False)
+        splitter.setHandleWidth(8)
 
         top_bar = QFrame()
         top_bar.setObjectName("tifWorkbenchTopBar")
         top_layout = QHBoxLayout(top_bar)
-        top_layout.setContentsMargins(12, 8, 12, 8)
+        top_layout.setContentsMargins(12, 6, 8, 6)
         top_layout.setSpacing(8)
-        self.tif_top_context_label = QLabel("TIF Volume Workbench")
-        self.tif_top_context_label.setObjectName("tifTopContextLabel")
+        self.heading = WorkbenchHeading(splitter, "")
         self.tif_top_runtime_status_label = QLabel("")
         self.tif_top_runtime_status_label.setObjectName("tifTopRuntimeStatusText")
         self.tif_top_runtime_status_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.tif_top_runtime_status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.tif_top_runtime_status_label.setToolTip("")
-        top_layout.addWidget(self.tif_top_context_label)
+        top_layout.addWidget(self.heading)
         top_layout.addWidget(self.tif_top_runtime_status_label, 1)
-        top_layout.addWidget(self.btn_start_center)
         top_layout.addWidget(self.btn_ask_agent)
+        top_layout.addWidget(self.btn_start_center)
         root.addWidget(top_bar)
 
-        splitter = QSplitter(Qt.Horizontal)
         splitter.setObjectName("tifWorkbenchSplitter")
         root.addWidget(splitter, 1)
 
         left, left_layout = self._make_panel("Specimens", "tifSpecimenPanel")
+        left.setMinimumWidth(180)
         left_layout.addWidget(self.specimen_list, 1)
         splitter.addWidget(left)
 
         center, center_layout = self._make_panel("Volume slices", "tifVolumePanel")
+        center_layout.setContentsMargins(5, 5, 5, 5)
+        center_layout.setSpacing(5)
+        self._panel_title_labels["tifVolumePanel"][1].hide()
+        view_bar = QWidget()
+        view_row = QHBoxLayout(view_bar)
+        view_row.setContentsMargins(4, 0, 4, 0)
+        view_row.setSpacing(8)
+        self.display_mode_label = QLabel()
+        self.slice_axis_label = QLabel()
+        view_row.addWidget(self.display_mode_combo)
+        view_row.addWidget(self.display_mode_label)
+        view_row.addStretch()
+        view_row.addWidget(self.slice_axis_label)
+        view_row.addWidget(self.slice_axis_combo)
+        center_layout.addWidget(view_bar)
         canvas_shell = QFrame()
         canvas_shell.setObjectName("tifCanvasShell")
         canvas_layout = QVBoxLayout(canvas_shell)
-        canvas_layout.setContentsMargins(6, 6, 6, 6)
+        canvas_layout.setContentsMargins(2, 2, 2, 2)
         self.view_stack = QStackedWidget()
         self.view_stack.setObjectName("tifViewStack")
         self.view_stack.addWidget(self.canvas)
@@ -743,21 +767,22 @@ class TifWorkbenchViewBuilder:
         canvas_layout.addWidget(self.view_stack, 1)
         canvas_layout.addWidget(self.volume_render_status_label)
         center_layout.addWidget(canvas_shell, 1)
-        slice_bar = QFrame()
-        slice_bar.setObjectName("tifSliceBar")
-        slice_row = QHBoxLayout()
-        slice_row.setContentsMargins(10, 6, 10, 6)
-        self.display_mode_label = QLabel("Display mode")
-        slice_row.addWidget(self.display_mode_combo)
-        slice_row.addWidget(self.display_mode_label)
-        self.slice_axis_label = QLabel("View plane")
-        slice_row.addWidget(self.slice_axis_label)
-        slice_row.addWidget(self.slice_axis_combo)
+        self.slice_bar = QFrame()
+        self.slice_bar.setObjectName("tifSliceBar")
+        slice_row = QHBoxLayout(self.slice_bar)
+        slice_row.setContentsMargins(4, 3, 4, 3)
+        slice_row.setSpacing(6)
+        self.slice_previous = icon_button("previous", lambda: self.move_slice(-1))
+        self.slice_next = icon_button("next", lambda: self.move_slice(1))
+        self.slice_fit = icon_button("fit", self.canvas.reset_view)
+        slice_row.addWidget(self.slice_previous)
+        slice_row.addWidget(self.slice_next)
         slice_row.addWidget(self.slice_prefix_label)
-        slice_row.addWidget(self.slice_slider, 1)
         slice_row.addWidget(self.slice_label)
-        slice_bar.setLayout(slice_row)
-        center_layout.addWidget(slice_bar)
+        slice_row.addWidget(self.slice_slider, 1)
+        slice_row.addWidget(self.slice_fit)
+        self.slice_bar.setEnabled(False)
+        center_layout.addWidget(self.slice_bar)
         splitter.addWidget(center)
 
         if not hasattr(self, "_panel_title_labels"):
@@ -767,11 +792,15 @@ class TifWorkbenchViewBuilder:
         right_panel_parts = build_right_control_panel(self._panel_title_labels, self._section_title_labels)
         right = right_panel_parts["panel"]
         right_layout = right_panel_parts["layout"]
+        self._panel_title_labels["tifControlPanel"][1].hide()
+        right_layout.setContentsMargins(6, 6, 6, 6)
         self.operation_status_section = right_panel_parts["operation_status_section"]
         operation_status_layout = right_panel_parts["operation_status_layout"]
-        operation_status_layout.addWidget(self.operation_status_label)
+        operation_status_layout.setDirection(QVBoxLayout.Direction.LeftToRight)
+        operation_status_layout.setContentsMargins(10, 4, 6, 4)
+        operation_status_layout.addWidget(self.operation_status_label, 1)
         operation_status_layout.addWidget(self.btn_show_workbench_log)
-        right_layout.addWidget(self.operation_status_section)
+        root.addWidget(self.operation_status_section)
 
         self.mesh_export_section, mesh_export_layout = self._make_section(
             "Mesh export",
@@ -839,8 +868,8 @@ class TifWorkbenchViewBuilder:
         part_key_action_row = QHBoxLayout()
         part_key_action_row.addWidget(self.btn_delete_part_contour)
         part_key_action_row.addWidget(self.btn_clear_part_keyframes)
-        part_key_action_row.addWidget(self.btn_preview_part_mask)
         part_mask_layout.addLayout(part_key_action_row)
+        part_mask_layout.addWidget(self.btn_preview_part_mask)
         part_mask_row = QHBoxLayout()
         part_mask_row.addWidget(self.btn_accept_part_mask)
         part_mask_row.addWidget(self.btn_clear_part_preview)

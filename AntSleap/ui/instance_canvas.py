@@ -170,6 +170,7 @@ class InstanceCanvas(AnnotationCanvas):
 
     def mouseMoveEvent(self, event):
         if self._pan is not None:
+            self._fit_on_resize = False
             self.offset += event.position() - self._pan
             self._pan = event.position()
             self.update()

@@ -8,6 +8,7 @@ import cv2
 
 class AnnotationCanvas(QWidget):
     # Signals
+    image_loaded = Signal(str)
     polygon_completed = Signal(str, list) 
     history_checkpoint = Signal()
     history_cleared = Signal()
@@ -74,6 +75,7 @@ class AnnotationCanvas(QWidget):
 
         # View transformations
         self.scale = 1.0
+        self._fit_on_resize = True
         self.offset = QPointF(0, 0)
         self.last_mouse_pos = QPointF(0, 0)
         self.is_panning = False
@@ -99,6 +101,7 @@ class AnnotationCanvas(QWidget):
         self.update()
         self.setFocus()
         self.history_cleared.emit()
+        self.image_loaded.emit(str(path))
 
     def set_enhancements(self, brightness, contrast):
         self.brightness = brightness
@@ -131,12 +134,23 @@ class AnnotationCanvas(QWidget):
     def fit_to_view(self):
         if not self.original_pixmap or self.original_pixmap.isNull() or self.width() == 0 or self.height() == 0:
             return
+        self._fit_on_resize = True
         w_ratio = self.width() / self.original_pixmap.width()
         h_ratio = self.height() / self.original_pixmap.height()
         self.scale = min(w_ratio, h_ratio) * 0.9 
         disp_w = self.original_pixmap.width() * self.scale
         disp_h = self.original_pixmap.height() * self.scale
         self.offset = QPointF((self.width() - disp_w) / 2, (self.height() - disp_h) / 2)
+        self.update()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._fit_on_resize:
+            self.fit_to_view()
+        elif event.oldSize().isValid():
+            # Keep the same image point centered when a sidebar opens.
+            delta = event.size() - event.oldSize()
+            self.offset += QPointF(delta.width() / 2, delta.height() / 2)
 
     def set_polygons(self, polys):
         self.polygons = copy.deepcopy(polys)
@@ -538,6 +552,7 @@ class AnnotationCanvas(QWidget):
 
     def mouseMoveEvent(self, event):
         if self.is_panning:
+            self._fit_on_resize = False
             delta = event.position() - self.last_mouse_pos
             self.offset += delta
             self.last_mouse_pos = event.position()
@@ -686,6 +701,7 @@ class AnnotationCanvas(QWidget):
     
     def wheelEvent(self, event):
         if not self.original_pixmap: return
+        self._fit_on_resize = False
         zoom_in = event.angleDelta().y() > 0
         factor = 1.1 if zoom_in else 0.9
         old_pos = self.screen_to_image(event.position().x(), event.position().y())

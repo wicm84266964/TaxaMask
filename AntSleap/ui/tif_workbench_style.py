@@ -172,7 +172,7 @@ TIF_WORKBENCH_STYLESHEET_TEMPLATE = """
             QLabel#tifSectionTitle {
                 color: {t['text_soft']};
                 font-weight: 700;
-                margin-top: 8px;
+                margin-top: 2px;
                 border: none;
             }
             QFrame#tifCanvasShell {
@@ -209,11 +209,20 @@ TIF_WORKBENCH_STYLESHEET_TEMPLATE = """
                 font-size: 11px;
             }
             QLabel#tifOperationStatusText {
-                background: {t['input']};
+                background: transparent;
+                color: {t['text_soft']};
+                border: none;
+                padding: 3px;
+            }
+            QSpinBox#tifSliceNumber {
                 color: {t['text']};
+                background: {t['input']};
+                padding: 5px 8px;
                 border: 1px solid {t['border_strong']};
-                border-radius: 8px;
-                padding: 7px 9px;
+                border-radius: 6px;
+            }
+            QSpinBox#tifSliceNumber:focus {
+                border-color: {t['accent']};
             }
             QFrame#tifSliceBar {
                 background: {t['panel_alt']};
@@ -266,9 +275,9 @@ TIF_WORKBENCH_STYLESHEET_TEMPLATE = """
                 color: {t['text']};
                 border: 1px solid {t['border_strong']};
                 border-radius: 10px;
-                padding: 8px 12px;
+                padding: 6px 9px;
                 font-weight: 700;
-                min-height: 18px;
+                min-height: 20px;
             }
             QPushButton:hover {
                 background: {t['button_hover']};
@@ -277,8 +286,8 @@ TIF_WORKBENCH_STYLESHEET_TEMPLATE = """
             QPushButton:pressed {
                 background: {t['button_pressed']};
                 border-color: {t['glow_border']};
-                padding-top: 9px;
-                padding-bottom: 7px;
+                padding-top: 7px;
+                padding-bottom: 5px;
             }
             QPushButton:disabled {
                 background: {t['button_disabled']};

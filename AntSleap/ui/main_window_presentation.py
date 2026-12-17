@@ -92,6 +92,11 @@ class MainWindowPresentationMixin:
         self.setWindowTitle(f"{WORKBENCH_WINDOW_TITLE} ({self.current_lang.upper()})")
         self.create_menus()
         self.btn_export.setText(tr("Export Dataset", self.current_lang))
+        self.workbench_heading.title.setText(tr("2D / STL part annotation", self.current_lang))
+        self.workbench_heading.set_language(self.current_lang)
+        self.image_bar.set_language(self.current_lang)
+        self.btn_add_part.setToolTip(tr("Add Structure", self.current_lang))
+        self.btn_del_part.setToolTip(tr("Remove Structure", self.current_lang))
         self.btn_crop.setText(tr("Import & Crop", self.current_lang))
         self.btn_batch_split_panels.setText(tr("Batch Split Plates", self.current_lang))
         self.btn_add.setText(tr("+ Add Images", self.current_lang))
@@ -501,12 +506,15 @@ class MainWindowPresentationMixin:
             app.setProperty("activeTheme", theme)
             app.setPalette(build_theme_palette(theme))
         self.setStyleSheet(get_theme_stylesheet(theme))
+        from .workbench_controls import refresh_workbench_icons
+        refresh_workbench_icons(self.workbench_widget, theme)
 
         for widget in [
             getattr(self, "pdf_widget", None),
             self.blink_lab,
             self.canvas,
             getattr(self, "tif_workbench", None),
+            getattr(self, "instance_workbench", None),
             getattr(self, "agent_panel", None),
         ]:
             if hasattr(widget, "set_theme"):

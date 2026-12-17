@@ -2,6 +2,11 @@
 
 TIF_TRANSLATIONS = {
     "zh": {
+        "TIF / CT volume annotation": "TIF / CT 体数据标注",
+        "Previous slice": "上一张切片",
+        "Next slice": "下一张切片",
+        "Fit slice to view": "切片适应窗口",
+        "Enter a slice number and press Enter": "输入切片编号，按回车跳转",
         "Material": "Material",
         "ID": "ID",
         "Name": "名称",
@@ -851,7 +856,7 @@ TIF_TRANSLATIONS = {
         "Please select a specimen with a working volume first.": "请先选择一个已有 working volume 的 specimen。",
         "Specimen status": "Specimen 状态",
         "Volume metadata": "体数据元数据",
-        "No specimens in this TIF project": "当前 TIF 项目还没有 specimen",
+        "No specimens in this TIF project": "请在“导入与预览”中添加标本",
         "Working volume missing": "缺少 working volume",
         "Reslice TIF cannot be opened quickly. Re-export the reslice as an uncompressed TaxaMask local-axis TIF before slice review.": "重切片 TIF 不能快速打开。请重新导出未压缩的 TaxaMask 局部轴重切片后再进行切片复核。",
         "Reslice TIF cannot be opened for immediate slice review: {0}": "重切片 TIF 无法用于即时切片复核：{0}",

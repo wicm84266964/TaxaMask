@@ -34,6 +34,7 @@ class MainWindowProjectSwitchSupportMixin:
     def _apply_project_mode_tabs(self):
         if not hasattr(self, "tabs"):
             return
+        self.tabs.setTabBarAutoHide(getattr(self, "active_project_kind", "") in ("image", "instances", "tif"))
         for name in ("shortcut_undo", "shortcut_redo", "shortcut_save"):
             shortcut = getattr(self, name, None)
             if shortcut is not None:

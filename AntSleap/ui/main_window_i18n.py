@@ -618,6 +618,7 @@ TRANSLATIONS = {
         "Eye": "复眼 (Eye)",
         "Unknown": "未知 (Unknown)",
         "Labeling Workbench": "标注工作台",
+        "2D / STL part annotation": "2D / STL 部位标注",
         "PDF Processing": "文献处理",
         "Material Processing Center": "材料处理中心",
         "Open Material Processing Center": "打开材料处理中心",

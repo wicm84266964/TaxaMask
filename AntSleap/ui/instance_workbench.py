@@ -6,17 +6,21 @@ import sys
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal, QThread, QProcess, QUrl, QTimer
+from PySide6.QtCore import Qt, Signal, QThread, QProcess, QUrl, QTimer, QEvent
 from PySide6.QtGui import QDesktopServices, QShortcut, QKeySequence, QFont
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QPushButton,
     QListWidget, QListWidgetItem, QComboBox, QLabel, QLineEdit, QFileDialog, QMessageBox,
-    QInputDialog, QPlainTextEdit, QDialog, QFormLayout, QSpinBox, QDialogButtonBox, QCheckBox, QScrollArea, QMenu)
+    QInputDialog, QPlainTextEdit, QDialog, QFormLayout, QSpinBox, QDialogButtonBox, QCheckBox, QScrollArea, QMenu,
+    QButtonGroup, QRadioButton, QTabWidget, QSizePolicy, QGridLayout)
 
 from ..core.instance_project import InstanceProject, polygon_mask, uid
 from ..core.instance_dataset import export_dataset, import_coco, import_directory, FrozenInstanceDataset
 from ..core.safe_io import atomic_write_json
 from .instance_canvas import InstanceCanvas
 from .instance_jobs import InstanceJobWorker
+from .workbench_controls import ImageBar, ToolLayout, WorkbenchHeading, refresh_workbench_icons
+from .style import (BUTTON_ROLE_COMMIT, BUTTON_ROLE_DESTRUCTIVE, BUTTON_ROLE_NEUTRAL,
+                    apply_semantic_button_style, _resolve_widget_theme)
 
 
 class InstanceWorkbench(QWidget):
@@ -27,10 +31,11 @@ class InstanceWorkbench(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        from .style import register_windows_scholarly_ui_fonts, apply_semantic_button_style, BUTTON_ROLE_NEUTRAL
+        from .style import register_windows_scholarly_ui_fonts
         register_windows_scholarly_ui_fonts()
         from .style import apply_surface_role, SURFACE_ROLE_TOOLBAR, SURFACE_ROLE_SUBTLE, SURFACE_ROLE_PANEL, SURFACE_ROLE_CANVAS
         self.setFont(QFont("Microsoft YaHei", 10))
+        self.setObjectName("instanceWorkbench")
         self.project = None
         self.image_id = ""
         self.busy = False
@@ -59,17 +64,20 @@ class InstanceWorkbench(QWidget):
         self.agent_timer.timeout.connect(self.poll_agent_requests)
         self.agent_timer.start()
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 12, 12, 12)
-        root.setSpacing(12)
+        root.setContentsMargins(8, 8, 8, 8)
+        root.setSpacing(8)
+        splitter = QSplitter()
+        self.heading = WorkbenchHeading(splitter, "物种与个体标注")
+        self.heading.set_language("zh")
         toolbar_widget = QWidget()
         apply_surface_role(toolbar_widget, SURFACE_ROLE_TOOLBAR, "instanceTopBar")
         row = QHBoxLayout(toolbar_widget)
-        row.setContentsMargins(12, 10, 12, 10)
-        row.setSpacing(10)
+        row.setContentsMargins(12, 6, 8, 6)
+        row.setSpacing(8)
         root.addWidget(toolbar_widget)
-        for label, callback in [("导出数据集", self.export), ("返回主界面", self.return_requested.emit), ("Ask Agent", self.ask_agent)]:
-            if label == "返回主界面":
-                row.addStretch(1)
+        row.addWidget(self.heading)
+        row.addStretch(1)
+        for label, callback in [("导出数据集", self.export), ("询问 Agent", self.ask_agent)]:
             button = QPushButton(label)
             button.clicked.connect(lambda checked=False, cb=callback: self.guard(cb))
             row.addWidget(button)
@@ -80,15 +88,18 @@ class InstanceWorkbench(QWidget):
             menu.addAction(label, lambda checked=False, cb=callback: self.guard(cb))
         more.setMenu(menu)
         row.addWidget(more)
-        splitter = QSplitter()
+        home = QPushButton("启动中心")
+        home.clicked.connect(lambda: self.return_requested.emit())
+        row.addWidget(home)
         splitter.setChildrenCollapsible(False)
         splitter.setHandleWidth(8)
         root.addWidget(splitter, 1)
         left = QWidget()
         apply_surface_role(left, SURFACE_ROLE_SUBTLE, "instanceLibraryPanel")
         left_layout = QVBoxLayout(left)
-        left_layout.setContentsMargins(12, 12, 12, 12)
-        left_layout.setSpacing(10)
+        left.setMinimumWidth(200)
+        left_layout.setContentsMargins(10, 10, 10, 10)
+        left_layout.setSpacing(8)
         title = QLabel("项目图片")
         title.setObjectName("HeaderLabel")
         left_layout.addWidget(title)
@@ -97,8 +108,8 @@ class InstanceWorkbench(QWidget):
         for label, callback in [("导入图片", self.import_images), ("导入文件夹", self.import_folder), ("导入标注", self.import_annotations)]:
             import_menu.addAction(label, lambda checked=False, cb=callback: self.guard(cb))
         import_button.setMenu(import_menu)
-        left_layout.addWidget(import_button)
         self.search = QLineEdit()
+        self.search.setClearButtonEnabled(True)
         self.search.setPlaceholderText("搜索图片名称")
         self.search.textChanged.connect(self.refresh_images)
         left_layout.addWidget(self.search)
@@ -111,29 +122,51 @@ class InstanceWorkbench(QWidget):
         self.images = QListWidget()
         self.images.currentItemChanged.connect(lambda item, old: self.guard(lambda: self.select_image(item)))
         left_layout.addWidget(self.images)
+        left_layout.addWidget(import_button)
         splitter.addWidget(left)
         center = QWidget()
+        self.center = center
         center.setObjectName("workbenchCenterPanel")
         center_layout = QVBoxLayout(center)
-        center_layout.setContentsMargins(12, 12, 12, 12)
-        center_layout.setSpacing(10)
-        tools = QHBoxLayout()
+        center_layout.setContentsMargins(0, 0, 0, 0)
+        center_layout.setSpacing(6)
+        self.canvas = InstanceCanvas()
+        self.tool_strip = QWidget()
+        apply_surface_role(self.tool_strip, SURFACE_ROLE_SUBTLE, "instanceToolStrip")
+        tools = ToolLayout(self.tool_strip)
         self.tool = QComboBox()
-        for label, code in [("选择（重叠点击循环）", "select"), ("标注框", "box"), ("多边形（双击完成）", "polygon"),
-                            ("SAM 点选", "sam_point"), ("SAM 框选", "sam_box"), ("SAM 背景点修正", "sam_negative"),
-                            ("顶点编辑（Ctrl 加点/Shift 删点）", "vertices"), ("画笔修补", "brush"), ("橡皮", "erase")]:
+        self.tool.setAccessibleName("绘制工具")
+        self.tool_buttons = QButtonGroup(self)
+        for label, code, hint in [
+            ("选择", "select", "V 选择 · 重复点击切换重叠个体"),
+            ("标注框", "box", "B 画框 · 拖动框选个体"),
+            ("多边形", "polygon", "单击加点，双击或回车完成轮廓"),
+            ("SAM 点选", "sam_point", "点击目标内部生成候选"),
+            ("SAM 框选", "sam_box", "拖动框选目标生成候选"),
+            ("背景点", "sam_negative", "点击背景修正 SAM 候选"),
+            ("顶点", "vertices", "拖动顶点 · Ctrl 加点 · Shift 删点"),
+            ("画笔", "brush", "拖动画笔补全选中个体的轮廓"),
+            ("橡皮", "erase", "拖动擦除选中个体的部分轮廓"),
+        ]:
             self.tool.addItem(label, code)
-        self.tool.currentIndexChanged.connect(lambda: self.canvas.set_tool(self.tool.currentData()))
-        tools.addWidget(self.tool)
+            index = self.tool.count() - 1
+            self.tool.setItemData(index, hint, Qt.ToolTipRole)
+            button = QRadioButton(label)
+            button.setObjectName("toolChip")
+            button.setCursor(Qt.PointingHandCursor)
+            button.setToolTip(hint)
+            if code in ("select", "box", "polygon", "sam_point", "sam_box"):
+                button.setProperty("deskIcon", code)
+            self.tool_buttons.addButton(button, index)
+            tools.addWidget(button)
+        self.tool_buttons.idClicked.connect(self.tool.setCurrentIndex)
+        center_layout.addWidget(self.tool_strip)
+        display = QHBoxLayout()
+        display.setSpacing(6)
+        display.addWidget(self.tool)
         self.redraw = QCheckBox("重描选中个体")
         self.redraw.setToolTip("未勾选时画框或描边会创建新个体；修补/顶点编辑始终作用于选中个体")
-        tools.addWidget(self.redraw)
-        tools.addStretch(1)
-        fit = QPushButton("适应窗口")
-        fit.clicked.connect(lambda: self.canvas.fit_to_view())
-        tools.addWidget(fit)
-        center_layout.addLayout(tools)
-        display = QHBoxLayout()
+        display.addWidget(self.redraw)
         self.show_masks = QCheckBox("显示掩膜")
         self.show_masks.setChecked(True)
         self.show_masks.toggled.connect(lambda value: self._mask_display(value))
@@ -143,28 +176,44 @@ class InstanceWorkbench(QWidget):
         self.opacity_control.setValue(35)
         self.opacity_control.setSuffix("%")
         self.opacity_control.valueChanged.connect(lambda value: self._mask_opacity(value))
-        display.addWidget(QLabel("透明层"))
+        self.opacity_control.setToolTip("掩膜不透明度")
+        self.show_masks.toggled.connect(self.opacity_control.setEnabled)
         display.addWidget(self.opacity_control)
-        brush = QSpinBox()
-        brush.setRange(1, 100)
-        brush.setValue(6)
-        brush.valueChanged.connect(lambda value: setattr(self.canvas, "brush_radius", value))
-        display.addWidget(QLabel("修补半径/像素"))
-        display.addWidget(brush)
-        display.addStretch()
+        self.brush = QSpinBox()
+        self.brush.setRange(1, 100)
+        self.brush.setValue(6)
+        self.brush.setSuffix(" px")
+        self.brush.setToolTip("修补半径")
+        self.brush.valueChanged.connect(lambda value: setattr(self.canvas, "brush_radius", value))
+        display.addWidget(self.brush)
+        self.tool_hint = QLabel()
+        self.tool_hint.setObjectName("instanceToolHint")
+        self.tool_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        display.insertWidget(2, self.tool_hint, 1)
+        self.tool.hide()
+        center.installEventFilter(self)
+        self.tool.currentIndexChanged.connect(self._tool_changed)
+        self._tool_changed(0)
         center_layout.addLayout(display)
-        self.canvas = InstanceCanvas()
         self.canvas.selected.connect(self.select_instance)
         self.canvas.geometry_ready.connect(lambda geometry: self.guard(lambda: self.geometry(geometry)))
         self.canvas.prompt_ready.connect(lambda prompt: self.guard(lambda: self.sam_prompt(prompt)))
         canvas_shell = QWidget()
         apply_surface_role(canvas_shell, SURFACE_ROLE_CANVAS, "instanceCanvasShell")
         canvas_layout = QVBoxLayout(canvas_shell)
-        canvas_layout.setContentsMargins(12, 12, 12, 12)
+        canvas_layout.setContentsMargins(3, 3, 3, 3)
         canvas_layout.addWidget(self.canvas)
         center_layout.addWidget(canvas_shell, 1)
-        self.candidate_row = QHBoxLayout()
-        self.candidate_label = QLabel("中键拖动平移；滚轮缩放；Esc 取消当前绘制")
+        self.image_bar = ImageBar(self.canvas, self.navigate,
+                                  lambda: self.guard(lambda: self.history(False)),
+                                  lambda: self.guard(lambda: self.history(True)))
+        self.image_bar.set_language("zh")
+        center_layout.addWidget(self.image_bar)
+        self.candidate_panel = QWidget()
+        self.candidate_row = QHBoxLayout(self.candidate_panel)
+        self.candidate_row.setContentsMargins(4, 0, 4, 0)
+        self.candidate_label = QLabel()
+        self.candidate_label.setWordWrap(True)
         self.candidate_row.addWidget(self.candidate_label, 1)
         accept = QPushButton("采用候选")
         accept.clicked.connect(lambda: self.guard(self.accept_candidate))
@@ -172,90 +221,153 @@ class InstanceWorkbench(QWidget):
         reject.clicked.connect(self.clear_candidate)
         self.candidate_row.addWidget(accept)
         self.candidate_row.addWidget(reject)
-        center_layout.addLayout(self.candidate_row)
+        center_layout.addWidget(self.candidate_panel)
+        self.candidate_panel.hide()
         splitter.addWidget(center)
         right = QWidget()
         apply_surface_role(right, SURFACE_ROLE_PANEL, "instanceInspectorPanel")
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(12, 12, 12, 12)
-        right_layout.setSpacing(10)
+        right_layout.setSpacing(8)
+        heading = QHBoxLayout()
+        category_title = QLabel("当前物种")
+        category_title.setObjectName("HeaderLabel")
+        heading.addWidget(category_title)
+        heading.addStretch()
+        manage = QPushButton("管理物种")
+        category_menu = QMenu(manage)
+        for label, callback in [("新增物种", self.add_category), ("更名", self.rename_category),
+                                ("合并或删除类别", self.manage_category)]:
+            category_menu.addAction(label, lambda checked=False, cb=callback: self.guard(cb))
+        manage.setMenu(category_menu)
+        heading.addWidget(manage)
+        right_layout.addLayout(heading)
         self.categories = QComboBox()
+        self.categories.setToolTip("用于新建个体或给选中个体改类")
+        self.categories.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.categories.setEditable(False)
         self.categories.currentIndexChanged.connect(lambda: self.refresh_objects() if hasattr(self, "object_filter") else None)
-        right_layout.addWidget(QLabel("当前物种（用于新建或改类）"))
         right_layout.addWidget(self.categories)
-        category_buttons = QHBoxLayout()
-        for label, callback in [("新增物种", self.add_category), ("更名", self.rename_category)]:
-            b = QPushButton(label)
-            b.clicked.connect(lambda checked=False, cb=callback: self.guard(cb))
-            category_buttons.addWidget(b)
-        right_layout.addLayout(category_buttons)
-        merge = QPushButton("合并/删除类别")
-        merge.clicked.connect(lambda: self.guard(self.manage_category))
-        right_layout.addWidget(merge)
+        self.selection_title = QLabel("图中个体")
+        self.selection_title.setObjectName("HeaderLabel")
+        right_layout.addWidget(self.selection_title)
         self.object_filter = QComboBox()
         self.object_filter.addItems(["全部个体", "待确认", "已确认", "当前物种", "仅画框", "有轮廓"])
         self.object_filter.currentIndexChanged.connect(lambda: self.refresh_objects())
         right_layout.addWidget(self.object_filter)
         self.instances = QListWidget()
         self.instances.setSelectionMode(QListWidget.ExtendedSelection)
+        self.instances.setMinimumHeight(120)
         self.instances.currentItemChanged.connect(self._list_selected)
         right_layout.addWidget(self.instances, 1)
-        for label, operation in [("确认选中个体", "confirm"), ("选中改为当前物种", "reclassify"), ("删除选中个体", "delete")]:
-            b = QPushButton(label)
-            b.clicked.connect(lambda checked=False, op=operation: self.guard(lambda: self.batch(op)))
-            right_layout.addWidget(b)
-        specimen = QPushButton("设置选中个体的标本 ID")
-        specimen.clicked.connect(lambda: self.guard(self.set_specimen))
-        right_layout.addWidget(specimen)
+        actions = QGridLayout()
+        self.selection_actions = []
+        for i, (label, callback) in enumerate([
+            ("确认选中", lambda: self.batch("confirm")), ("改为当前物种", lambda: self.batch("reclassify")),
+            ("设置标本 ID", self.set_specimen), ("删除选中", lambda: self.batch("delete")),
+        ]):
+            button = QPushButton(label)
+            button.clicked.connect(lambda checked=False, cb=callback: self.guard(cb))
+            self.selection_actions.append(button)
+            actions.addWidget(button, i // 2, i % 2)
+        right_layout.addLayout(actions)
+        self.instances.itemSelectionChanged.connect(self._update_selection)
+        self._update_selection()
+        model_page = QWidget()
+        apply_surface_role(model_page, SURFACE_ROLE_PANEL, "instanceModelPanel")
+        model_layout = QVBoxLayout(model_page)
         model_title = QLabel("模型辅助")
         model_title.setObjectName("HeaderLabel")
-        right_layout.addWidget(model_title)
+        model_layout.addWidget(model_title)
         model_actions = QHBoxLayout()
         for label, callback in [("预测", self.predict_dialog), ("训练", self.train_dialog)]:
             button = QPushButton(label)
             button.clicked.connect(lambda checked=False, cb=callback: self.guard(cb))
             model_actions.addWidget(button)
-        right_layout.addLayout(model_actions)
+        model_layout.addLayout(model_actions)
         model_menu_button = QPushButton("模型与任务")
         model_menu = QMenu(model_menu_button)
         for label, callback in [("模型设置", self.model_settings), ("取消当前任务", self.cancel_task)]:
             model_menu.addAction(label, lambda checked=False, cb=callback: self.guard(cb))
         model_menu_button.setMenu(model_menu)
-        right_layout.addWidget(model_menu_button)
+        model_layout.addWidget(model_menu_button)
         inspector_scroll = QScrollArea()
         inspector_scroll.setObjectName("workbenchInspectorScroll")
         inspector_scroll.setWidgetResizable(True)
         inspector_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        inspector_scroll.setMinimumWidth(250)
+        inspector_scroll.setMinimumWidth(294)
         inspector_scroll.setWidget(right)
-        splitter.addWidget(inspector_scroll)
-        splitter.setSizes([200, 850, 260])
-        bottom = QHBoxLayout()
-        root.addLayout(bottom)
-        for label, cb in [("上一张", lambda: self.navigate(-1)), ("下一张", lambda: self.navigate(1)),
-                          ("撤销", lambda: self.history(False)), ("重做", lambda: self.history(True)),
-                          ("本图已完整检查", lambda: self.review("complete")),
-                          ("确认无目标", lambda: self.review("confirmed_empty")),
-                          ("暂不用于训练", lambda: self.review("excluded"))]:
+        self.inspector = QTabWidget()
+        self.inspector.setDocumentMode(True)
+        self.inspector.setObjectName("instanceInspectorTabs")
+        self.inspector.addTab(inspector_scroll, "个体标注")
+        self.inspector.addTab(model_page, "模型与日志")
+        splitter.addWidget(self.inspector)
+        splitter.setSizes([232, 850, 316])
+        splitter.setStretchFactor(1, 1)
+        review_bar = QWidget()
+        apply_surface_role(review_bar, SURFACE_ROLE_TOOLBAR, "instanceReviewBar")
+        bottom = QHBoxLayout(review_bar)
+        bottom.setContentsMargins(10, 6, 8, 6)
+        bottom.setSpacing(8)
+        root.addWidget(review_bar)
+        self.status = QLabel("在“更多操作”中新建或打开项目")
+        self.status.setObjectName("instanceStatus")
+        self.status.setTextFormat(Qt.PlainText)
+        self.status.setWordWrap(True)
+        bottom.addWidget(self.status, 1)
+        self.review_actions = []
+        for label, status in [("暂不用于训练", "excluded"), ("确认无目标", "confirmed_empty"),
+                              ("本图已完整检查", "complete")]:
             button = QPushButton(label)
-            button.clicked.connect(lambda checked=False, fn=cb: self.guard(fn))
+            button.clicked.connect(lambda checked=False, state=status: self.guard(lambda: self.review(state)))
+            button.setEnabled(False)
+            self.review_actions.append(button)
             bottom.addWidget(button)
-        self.status = QLabel("新建或打开物种与个体项目")
-        root.addWidget(self.status)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
-        self.log.setMaximumHeight(95)
         self.log.setObjectName("MutedLogConsole")
-        root.addWidget(self.log)
+        model_layout.addWidget(self.log, 1)
         for button in self.findChildren(QPushButton):
-            apply_semantic_button_style(button, BUTTON_ROLE_NEUTRAL)
+            apply_semantic_button_style(button, BUTTON_ROLE_NEUTRAL, "padding: 6px 10px;")
+        for button in (accept, self.selection_actions[0], self.review_actions[-1]):
+            apply_semantic_button_style(button, BUTTON_ROLE_COMMIT, "padding: 6px 10px;")
+        apply_semantic_button_style(self.selection_actions[-1], BUTTON_ROLE_DESTRUCTIVE, "padding: 6px 10px;")
+        self.set_theme(_resolve_widget_theme(self, "classic_dark"))
         for key, fn in [("Ctrl+Z", lambda: self.history(False)), ("Ctrl+Shift+Z", lambda: self.history(True)),
                         ("Delete", lambda: self.batch("delete")), ("B", lambda: self.tool.setCurrentIndex(1)),
                         ("V", lambda: self.tool.setCurrentIndex(0))]:
             shortcut = QShortcut(QKeySequence(key), self.canvas)
             shortcut.setContext(Qt.WidgetShortcut)
             shortcut.activated.connect(lambda fn=fn: self.guard(fn))
+
+    def set_theme(self, theme):
+        refresh_workbench_icons(self, theme)
+
+    def eventFilter(self, watched, event):
+        if watched is self.center and event.type() == QEvent.Resize:
+            compact = event.size().width() < 680
+            self.tool_strip.setVisible(not compact)
+            self.tool.setVisible(compact)
+            self.tool_hint.setVisible(not compact)
+        return super().eventFilter(watched, event)
+
+    def _tool_changed(self, index):
+        code = self.tool.itemData(index)
+        self.canvas.set_tool(code)
+        self.tool_buttons.button(index).setChecked(True)
+        hint = self.tool.itemData(index, Qt.ToolTipRole)
+        self.tool_hint.setText(hint)
+        self.tool.setToolTip(hint)
+        self.brush.setVisible(code in ("brush", "erase"))
+        self.image_bar_hint = "中键平移 · 滚轮缩放 · Esc 取消绘制"
+        self.tool_hint.setToolTip(self.image_bar_hint)
+
+    def _update_selection(self):
+        count = len(self.instances.selectedItems())
+        self.selection_title.setText(f"图中个体 · 已选 {count}" if count else "图中个体")
+        for button in self.selection_actions:
+            button.setEnabled(bool(count))
 
     def guard(self, callback):
         try:
@@ -407,6 +519,7 @@ class InstanceWorkbench(QWidget):
         self.image_id = item.data(Qt.UserRole)
         record = self.project.get("images", self.image_id)
         self.canvas.load_image(str(self.project.image_path(record)))
+        self.image_bar.set_path(record["name"])
         self.canvas.cancel_gesture()
         self.canvas.active_id = ""
         self.clear_candidate()
@@ -415,8 +528,13 @@ class InstanceWorkbench(QWidget):
     def refresh_objects(self):
         self.instances.blockSignals(True)
         self.instances.clear()
+        for button in self.review_actions:
+            button.setEnabled(bool(self.project and self.image_id))
         if not self.project or not self.image_id:
             self.instances.blockSignals(False)
+            self._update_selection()
+            if self.project:
+                self.status.setText(f"{self.project.name} · 请导入或选择图片")
             return
         records = self.project.records("instances", self.image_id)
         names = {c["id"]: c["name"] for c in self.project.records("categories")}
@@ -432,6 +550,7 @@ class InstanceWorkbench(QWidget):
             if r["id"] == self.canvas.active_id:
                 self.instances.setCurrentItem(item)
         self.instances.blockSignals(False)
+        self._update_selection()
         self.canvas.set_objects(records, names)
         image = self.project.get("images", self.image_id)
         state = {"unreviewed": "未开始", "in_progress": "待完整检查", "complete": "已完整检查", "confirmed_empty": "确认无目标", "excluded": "暂不训练"}[image["review"]]
@@ -719,12 +838,14 @@ class InstanceWorkbench(QWidget):
                 continue
             display.append({"id": f"candidate_{n}", "box": mask_box(item["mask"]) if item.get("mask") else item["box"], "mask": item.get("mask"), "category_id": item.get("category_id"), "review": "draft"})
         self.canvas.set_objects(display, self.canvas.names)
-        self.candidate_label.setText(f"{len(items)} 个候选：采用后仍需人工确认；取消不改变原标注")
+        self.candidate_label.setText(f"{len(items)} 个候选，采用后仍需人工确认")
+        self.status.setText("请检查候选，取消会保留原标注")
+        self.candidate_panel.show()
 
     def clear_candidate(self):
         self.candidate = None
         self.prompt_points, self.prompt_labels = [], []
-        self.candidate_label.setText("中键平移；滚轮缩放；Esc 取消绘制")
+        self.candidate_panel.hide()
         self.refresh_objects()
 
     def accept_candidate(self):

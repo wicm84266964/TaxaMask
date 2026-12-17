@@ -10,6 +10,9 @@ except ImportError:
     from ui.main_window_view import MainWindowViewAdapter
 
 
+from .workbench_controls import ImageBar, ToolLayout, WorkbenchHeading
+
+
 class MainWindowShellMixin:
     def _initialize_main_window_state(
         self,
@@ -152,9 +155,10 @@ class MainWindowShellMixin:
         self.start_center_widget = self._build_start_center()
 
         self.workbench_widget = QWidget()
+        self.workbench_widget.setObjectName("imageWorkbench")
         main_layout = QVBoxLayout(self.workbench_widget)
-        main_layout.setContentsMargins(12, 12, 12, 12)
-        main_layout.setSpacing(12)
+        main_layout.setContentsMargins(8, 8, 8, 8)
+        main_layout.setSpacing(8)
         self.create_menus()
 
         self.btn_export = QPushButton()
@@ -198,13 +202,13 @@ class MainWindowShellMixin:
         self.workbench_top_bar = QWidget()
         apply_surface_role(self.workbench_top_bar, SURFACE_ROLE_TOOLBAR, "workbenchTopBar")
         top_bar_layout = QHBoxLayout(self.workbench_top_bar)
-        top_bar_layout.setContentsMargins(12, 10, 12, 10)
-        top_bar_layout.setSpacing(10)
+        top_bar_layout.setContentsMargins(12, 6, 8, 6)
+        top_bar_layout.setSpacing(8)
 
         self.toolbar_project_panel = QWidget()
         apply_surface_role(self.toolbar_project_panel, SURFACE_ROLE_SUBTLE, "workbenchToolbarProjectPanel")
         toolbar_project_layout = QHBoxLayout(self.toolbar_project_panel)
-        toolbar_project_layout.setContentsMargins(10, 8, 10, 8)
+        toolbar_project_layout.setContentsMargins(0, 0, 0, 0)
         toolbar_project_layout.setSpacing(8)
         toolbar_project_layout.addWidget(self.btn_export)
         toolbar_project_layout.addWidget(self.btn_crop)
@@ -215,21 +219,23 @@ class MainWindowShellMixin:
         self.toolbar_flow_panel = QWidget()
         apply_surface_role(self.toolbar_flow_panel, SURFACE_ROLE_SUBTLE, "workbenchToolbarFlowPanel")
         toolbar_flow_layout = QHBoxLayout(self.toolbar_flow_panel)
-        toolbar_flow_layout.setContentsMargins(10, 8, 10, 8)
+        toolbar_flow_layout.setContentsMargins(0, 0, 0, 0)
         toolbar_flow_layout.setSpacing(8)
-        toolbar_flow_layout.addWidget(self.btn_start_center_from_workbench)
         toolbar_flow_layout.addWidget(self.btn_vlm_preannotate_current)
         toolbar_flow_layout.addWidget(self.btn_vlm_preannotate_batch)
         self.btn_vlm_preannotate_batch.setVisible(False)
         toolbar_flow_layout.addWidget(self.btn_agent_from_workbench)
         toolbar_flow_layout.addWidget(self.btn_more_actions)
+        toolbar_flow_layout.addWidget(self.btn_start_center_from_workbench)
 
-        top_bar_layout.addWidget(self.toolbar_project_panel, 0)
+        self.workbench_splitter = QSplitter(Qt.Horizontal)
+        self.workbench_heading = WorkbenchHeading(self.workbench_splitter, "")
+        top_bar_layout.addWidget(self.workbench_heading)
         top_bar_layout.addStretch(1)
+        top_bar_layout.addWidget(self.toolbar_project_panel, 0)
         top_bar_layout.addWidget(self.toolbar_flow_panel, 0)
         main_layout.addWidget(self.workbench_top_bar)
 
-        self.workbench_splitter = QSplitter(Qt.Horizontal)
         self.workbench_splitter.setChildrenCollapsible(False)
         self.workbench_splitter.setHandleWidth(8)
         main_layout.addWidget(self.workbench_splitter, 1)
@@ -238,10 +244,12 @@ class MainWindowShellMixin:
         apply_surface_role(left_panel, SURFACE_ROLE_SUBTLE, "workbenchLibraryPanel")
         left_panel.setMinimumWidth(220)
         left_layout = QVBoxLayout(left_panel)
-        left_layout.setContentsMargins(12, 12, 12, 12)
-        left_layout.setSpacing(10)
+        left_layout.setContentsMargins(10, 10, 10, 10)
+        left_layout.setSpacing(8)
         self.label_project_images = QLabel()
         self.label_project_images.setObjectName("HeaderLabel")
+        self.label_project_images.setWordWrap(True)
+        self.label_project_images.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         left_layout.addWidget(self.label_project_images)
         self.file_list = ImageGroupListWidget()
         self.file_list.setObjectName("imageList")
@@ -262,13 +270,11 @@ class MainWindowShellMixin:
         center_panel.setObjectName("workbenchCenterPanel")
         center_layout = QVBoxLayout(center_panel)
         center_layout.setContentsMargins(0, 0, 0, 0)
-        center_layout.setSpacing(12)
+        center_layout.setSpacing(6)
 
         self.tool_strip = QWidget()
         apply_surface_role(self.tool_strip, SURFACE_ROLE_SUBTLE, "workbenchToolStrip")
-        tool_layout = QHBoxLayout(self.tool_strip)
-        tool_layout.setContentsMargins(12, 8, 12, 8)
-        tool_layout.setSpacing(12)
+        tool_layout = ToolLayout(self.tool_strip)
         self.tool_group = QButtonGroup(self)
         self.radio_draw = QRadioButton()
         self.radio_draw.setObjectName("toolChip")
@@ -302,7 +308,9 @@ class MainWindowShellMixin:
         self.tool_group.addButton(self.radio_scale)
         self.radio_scale.setVisible(False)
         tool_layout.addWidget(self.radio_scale)
-        tool_layout.addStretch(1)
+        for button, name in zip(self.tool_group.buttons(), ("draw", "sam_point", "sam_box", "box", "shrink", "scale")):
+            button.setProperty("deskIcon", name)
+            button.setCursor(Qt.PointingHandCursor)
         center_layout.addWidget(self.tool_strip)
 
         self.canvas = AnnotationCanvas()
@@ -318,9 +326,11 @@ class MainWindowShellMixin:
         self.canvas_shell = QWidget()
         apply_surface_role(self.canvas_shell, SURFACE_ROLE_CANVAS, "workbenchCanvasShell")
         canvas_layout = QVBoxLayout(self.canvas_shell)
-        canvas_layout.setContentsMargins(12, 12, 12, 12)
+        canvas_layout.setContentsMargins(3, 3, 3, 3)
         canvas_layout.addWidget(self.canvas)
         center_layout.addWidget(self.canvas_shell, 1)
+        self.image_bar = ImageBar(self.canvas, self._select_adjacent_image, self.canvas.undo, self.canvas.redo)
+        center_layout.addWidget(self.image_bar)
         self.workbench_splitter.addWidget(center_panel)
 
         from PySide6.QtGui import QKeySequence, QShortcut
@@ -352,7 +362,7 @@ class MainWindowShellMixin:
         apply_surface_role(self.metadata_panel, SURFACE_ROLE_PANEL, "workbenchMetadataPanel")
         metadata_layout = QVBoxLayout(self.metadata_panel)
         metadata_layout.setContentsMargins(12, 12, 12, 12)
-        metadata_layout.setSpacing(10)
+        metadata_layout.setSpacing(8)
         self.label_taxonomy = QLabel()
         self.label_taxonomy.setObjectName("HeaderLabel")
         self.genus_combo = NoWheelComboBox()
@@ -430,8 +440,7 @@ class MainWindowShellMixin:
         self.desc_box.setMaximumHeight(100)
         self.desc_box.setObjectName("LinkedDescriptionBox")
         metadata_layout.addWidget(self.desc_box)
-        self.workbench_inspector_current_image_layout.addWidget(self.metadata_panel)
-        self.workbench_inspector_current_image_layout.addStretch(1)
+        self.workbench_inspector_current_image_layout.addWidget(self.metadata_panel, 1)
 
         self.ai_panel = QWidget()
         apply_surface_role(self.ai_panel, SURFACE_ROLE_PANEL, "workbenchAIPanel")
@@ -688,7 +697,7 @@ class MainWindowShellMixin:
         self.workbench_splitter.setStretchFactor(0, 1)
         self.workbench_splitter.setStretchFactor(1, 5)
         self.workbench_splitter.setStretchFactor(2, 2)
-        self.workbench_splitter.setSizes([240, 1080, 320])
+        self.workbench_splitter.setSizes([240, 860, 340])
         self.shell_view = MainWindowViewAdapter(
             show_start_center=self._show_start_center,
             show_tab=self.tabs.setCurrentIndex,

@@ -87,6 +87,23 @@ class InstanceMouseTests(unittest.TestCase):
         QTest.keyClick(self.widget.canvas, Qt.Key_Return)
         self.assertEqual(self.errors, [])
 
+    def test_workbench_toolbar_and_original_image_name(self):
+        widget = self.widget
+        record = widget.project.get("images", widget.image_id)
+        self.assertEqual(widget.image_bar.filename.toolTip(), record["name"])
+        self.assertFalse(widget.candidate_panel.isVisible())
+        widget.tool_buttons.button(widget.tool.findData("brush")).click()
+        self.assertEqual(widget.canvas.tool, "brush")
+        self.assertTrue(widget.brush.isVisible())
+        widget.resize(1100, 720)
+        self.app.processEvents()
+        self.assertTrue(widget.tool.isVisible())
+        self.assertEqual(widget.tool.currentData(), "brush")
+        self.tool("box")
+        self.assertFalse(widget.brush.isVisible())
+        self.assertEqual(widget.tool_buttons.checkedId(), widget.tool.findData("box"))
+        self.assertEqual(widget.project.records("instances"), [])
+
     def test_boxes_overlap_select_review_undo_reopen(self):
         self.tool("box")
         self.drag((.25, .25), (.7, .7))

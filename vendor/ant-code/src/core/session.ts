@@ -77,7 +77,7 @@ import {
 import { createVisualEvidenceStore } from "./visual-evidence.ts";
 
 export async function createSession(options: CreateSessionOptions): Promise<AgentSession> {
-  let config = await loadConfig({ cwd: options.cwd, env: options.env });
+  let config = options.config ?? await loadConfig({ cwd: options.cwd, env: options.env });
   const clientSurface = normalizeClientSurfaceValue(options.clientSurface ?? (options.mode === "print" ? "print" : "tui"));
   let context = await buildInitialContext({ cwd: options.cwd, config, env: options.env, clientSurface });
   const workspaceDiagnostic = await diagnoseWorkspace(options.cwd);
@@ -109,19 +109,20 @@ export async function createSession(options: CreateSessionOptions): Promise<Agen
     contextWindow.lastFallbackReason = resumedWindow.lastFallbackReason ?? null;
     contextWindow.lastInternalAgent = resumedWindow.lastInternalAgent ?? null;
   }
+  const savedPermissions = options.useCurrentPermissions ? null : resumed;
   const permissionMode = normalizePermissionModeValue(
-    typeof resumed?.permissionMode === "string"
-      ? resumed.permissionMode
+    typeof savedPermissions?.permissionMode === "string"
+      ? savedPermissions.permissionMode
       : resolvePermissionModeFromFlags({
-    readonly: resumed?.readonly ?? options.readonly,
-    allowWrite: resumed?.allowWrite ?? options.allowWrite,
-    allowCommand: resumed?.allowCommand ?? options.allowCommand,
-    fullAccess: resumed?.fullAccess ?? options.fullAccess
+    readonly: savedPermissions?.readonly ?? options.readonly,
+    allowWrite: savedPermissions?.allowWrite ?? options.allowWrite,
+    allowCommand: savedPermissions?.allowCommand ?? options.allowCommand,
+    fullAccess: savedPermissions?.fullAccess ?? options.fullAccess
     })
   );
   const usage = normalizeProviderUsageAggregate(resumed?.usage);
   const fullAccess = permissionMode === "fullAccess";
-  const permissionReadonlyLocked = permissionMode === "plan" && Boolean(resumed?.permissionReadonlyLocked ?? options.readonly);
+  const permissionReadonlyLocked = permissionMode === "plan" && Boolean(savedPermissions?.permissionReadonlyLocked ?? options.readonly);
 
   const resumedMessages = Array.isArray(resumed?.messages) ? resumed.messages : [];
   const resumedTranscriptMessages = limitTranscriptMemory(

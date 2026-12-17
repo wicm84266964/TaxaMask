@@ -1039,6 +1039,16 @@ export function renderAttachmentStrip() {
       renderAttachmentStrip();
       updateSendButton();
     });
+    const thumbnail = item.querySelector("img");
+    if (thumbnail && attachment.previewUrl) {
+      const inspect = document.createElement("button");
+      inspect.type = "button";
+      inspect.className = "attachment-inspect";
+      inspect.setAttribute("aria-label", "预览 " + label);
+      inspect.addEventListener("click", () => showImageLightbox({ name: label, rawUrl: attachment.previewUrl }));
+      thumbnail.replaceWith(inspect);
+      inspect.append(thumbnail);
+    }
     if (isDocument && /\.pdf$/i.test(label)) {
       const range = document.createElement("div");
       range.className = "attachment-page-range";

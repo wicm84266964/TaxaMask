@@ -4595,6 +4595,36 @@ class TifWorkbenchTests(unittest.TestCase):
                 widget.close_project()
                 widget.deleteLater()
 
+    def test_agent_picture_follows_selected_axis_and_excludes_volume(self):
+        from base64 import b64decode
+        from PySide6.QtGui import QImage
+        with tempfile.TemporaryDirectory() as tmp:
+            widget = self._make_volume_widget(Path(tmp), z_count=15)
+            try:
+                requests = []
+                widget.agent_requested.connect(requests.append)
+                widget.slice_axis_combo.setCurrentIndex(widget.slice_axis_combo.findData("y"))
+                widget.slice_label.setValue(4)
+                menu = widget.agent_picture.menu()
+                menu.aboutToShow.emit()
+                raw, overlay = menu.actions()
+                self.assertTrue(raw.isEnabled())
+                self.assertTrue(overlay.isEnabled())
+                raw.trigger()
+                visual = requests[0]["_agent_visual"]
+                self.assertEqual(visual["name"], "slice-Y-4.png")
+                image = QImage.fromData(b64decode(visual["data"]))
+                self.assertEqual((image.width(), image.height()), (8, 15))
+                overlay.trigger()
+                self.assertEqual(requests[1]["_agent_visual"]["name"], "slice-Y-4-annotation-preview.png")
+                widget._displayed_slice_context["index"] = 0
+                menu.aboutToShow.emit()
+                self.assertFalse(overlay.isEnabled())
+                self.assertFalse(widget.working_edit_dirty)
+            finally:
+                widget.close_project()
+                widget.deleteLater()
+
     def test_workbench_slice_number_navigation_and_axis_sync(self):
         from PySide6.QtTest import QTest
         with tempfile.TemporaryDirectory() as tmp:

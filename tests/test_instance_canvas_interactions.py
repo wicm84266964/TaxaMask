@@ -87,6 +87,26 @@ class InstanceMouseTests(unittest.TestCase):
         QTest.keyClick(self.widget.canvas, Qt.Key_Return)
         self.assertEqual(self.errors, [])
 
+    def test_agent_picture_uses_current_image_or_visible_annotated_canvas(self):
+        from base64 import b64decode
+        from PySide6.QtGui import QImage
+        self.polygon()
+        before = self.project.records("instances")
+        requests = []
+        self.widget.agent_requested.connect(requests.append)
+        menu = self.widget.agent_picture.menu()
+        menu.aboutToShow.emit()
+        for action in menu.actions():
+            self.assertTrue(action.isEnabled())
+            action.trigger()
+        self.widget.ask_agent()
+        self.assertEqual(len(requests), 3)
+        self.assertNotIn("_agent_visual", requests[2])
+        images = [QImage.fromData(b64decode(r["_agent_visual"]["data"])) for r in requests[:2]]
+        self.assertEqual(images[0].size(), self.widget.canvas.original_pixmap.size())
+        self.assertEqual(images[1].size(), self.widget.canvas.grab().size())
+        self.assertEqual(before, self.project.records("instances"))
+
     def test_workbench_toolbar_and_original_image_name(self):
         widget = self.widget
         record = widget.project.get("images", widget.image_id)

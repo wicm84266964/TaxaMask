@@ -6,7 +6,7 @@ Ant-Code is part of the TaxaMask source release, not a third-party dependency. T
 
 ## Versioning
 
-This copy selectively incorporates the Ant Code 2.0.36 Dashboard and shared runtime as `2.0.36-taxamask.1`. It includes connection recovery, session checkpoints, tool activity, background handoffs, model configuration, optional quick mode, and file classification. TaxaMask provides the chat file list, host theme and source-write guard. Standalone source updating, TUI updates and SuperAgent are outside this synchronization. The embedded version is independent of the TaxaMask application version. Node.js 22.18+ is required. The TaxaMask entry is `src/cli/dashboard-embed.ts`.
+This copy selectively incorporates the Ant Code 2.2.1 Dashboard and shared runtime as `2.2.1-taxamask.1`. It adds image reading, document context on resume, adaptive context compression, evidence retrieval, quick-mode project rules and updated local math and diagram renderers. TaxaMask provides workbench image drafts, the chat file list, host theme and source-write guard. Standalone source updating, TUI updates and SuperAgent are outside this synchronization. The embedded version is independent of the TaxaMask application version. Node.js 22.18+ is required. The TaxaMask entry is `src/cli/dashboard-embed.ts`.
 
 
 ## What Is Included

@@ -180,6 +180,9 @@ class MainWindowShellMixin:
             lambda: self.shell_coordinator.open_agent(self._collect_image_workbench_agent_context())
         )
         apply_semantic_button_style(self.btn_agent_from_workbench, BUTTON_ROLE_NEUTRAL)
+        from .agent_visual import picture_button
+        self.agent_picture = picture_button(self, self._collect_image_workbench_agent_context,
+                                            self.shell_coordinator.open_agent)
         self.btn_vlm_preannotate_current = QPushButton()
         self.btn_vlm_preannotate_current.setObjectName("workbenchVlmPreannotateCurrentButton")
         self.btn_vlm_preannotate_current.clicked.connect(self.run_vlm_preannotation_current)
@@ -225,6 +228,7 @@ class MainWindowShellMixin:
         toolbar_flow_layout.addWidget(self.btn_vlm_preannotate_batch)
         self.btn_vlm_preannotate_batch.setVisible(False)
         toolbar_flow_layout.addWidget(self.btn_agent_from_workbench)
+        toolbar_flow_layout.addWidget(self.agent_picture)
         toolbar_flow_layout.addWidget(self.btn_more_actions)
         toolbar_flow_layout.addWidget(self.btn_start_center_from_workbench)
 

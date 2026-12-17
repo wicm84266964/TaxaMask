@@ -370,6 +370,7 @@ class MainWindowAgentContextMixin:
 
     def open_agent_from_context(self, context=None):
         payload = dict(context or {})
+        picture = payload.pop("_agent_visual", None)
         source_widget = self.tabs.currentWidget() if hasattr(self, "tabs") else None
         if not payload and hasattr(self, "tabs") and self.tabs.currentWidget() is self.pdf_widget:
             payload = self.pdf_widget.get_agent_context()
@@ -395,6 +396,8 @@ class MainWindowAgentContextMixin:
             self.create_menus()
         self._update_start_center_texts()
         if hasattr(self, "agent_panel"):
+            if picture is not None:
+                payload["_agent_visual"] = picture
             self.agent_panel.set_context(payload, announce=True)
             self.agent_panel.update_runtime_status(
                 model_status=tr("Local task cards", self.current_lang),

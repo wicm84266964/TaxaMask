@@ -1,8 +1,9 @@
 import crypto from "node:crypto";
+import { toolResultBudget } from "./tool-delivery.ts";
 import { readToolEvidence } from "./tool-summary.ts";
 import { toolActivityTranscriptMessage } from "./session-tools.ts";
 import { toolLabel } from "../tools/labels.ts";
-import { buildInitialContext } from "../context/builder.ts";
+import { buildInitialContext, formatProjectMemory } from "../context/builder.ts";
 import { loadConfig, type LabAgentConfig } from "../config/load-config.ts";
 import {
   applyRuntimeModelSelection,
@@ -34,7 +35,7 @@ import {
   takeWakeHandoffs,
   wakeHandoffDisplay
 } from "../agents/wake-batch.ts";
-import { buildCompactedContextMessage, compactSessionContextWithModel, createContextWindow, estimatePromptPayload, summarizeContextWindow } from "./context-window.ts";
+import { buildCompactedContextMessage, compactSessionContextWithModel, createContextWindow, summarizeContextWindow } from "./context-window.ts";
 import { buildGoalSystemPromptAppendix, normalizeSessionGoal, serializeSessionGoal, stripGoalStatusFromContent, stripGoalStatusMarkers } from "./goal.ts";
 import { createAntEventNormalizer } from "./events.ts";
 import { accumulateProviderUsage, normalizeProviderUsageAggregate, sanitizeProviderUsage, type ProviderUsageAggregate } from "./provider-usage.ts";
@@ -68,6 +69,7 @@ import {
   prepareVisionAttachmentsForTurn,
   buildUserTurnMessage,
   persistableUserTurnMessage,
+  savedAttachmentPaths,
   normalizeInputAttachments,
   attachmentMetadataList,
   liveModelMessages,
@@ -86,10 +88,10 @@ import {
   mainToolRoundLimitReached,
   contextOverflowMessage,
   preparePromptBudgetForGateway,
-  sessionGatewayProtocol,
   executeToolCalls
 } from "./session-health.ts";
 import {
+  createToolImageInput,
   createVisualEvidenceStore,
   distillLiveImageBlocks,
   registerVisualEvidence
@@ -130,7 +132,16 @@ import {
 export async function runSessionTurn(session: AgentSession, options: RunSessionTurnOptions) {
   const previousChanges = new Set(session.workflow.changes);
   const quickMode = options.quickMode === true && !session.goal?.enabled;
-  const systemText = quickMode ? QUICK_SYSTEM_PROMPT : undefined;
+  const workSummary = options.projectWorkSummary;
+  const systemText = quickMode ? [
+    QUICK_SYSTEM_PROMPT,
+    `Client surface: ${session.clientSurface}. Network mode: ${session.networkMode}. Sensitivity: ${session.sensitivity}.`,
+    session.workspaceDiagnostic?.warning,
+    "Follow project rules. Local memory has lower priority. Use only the tools available in this turn.",
+    ...formatProjectMemory(session.cwd, session.context.memory),
+    workSummary
+  ].filter(Boolean).join("\n") : undefined;
+  if (workSummary && !quickMode && !session.context.system.includes(workSummary)) session.context.system.push(workSummary);
   const quickSources = quickMode ? createQuickSources() : undefined;
   const tools = quickMode ? session.context.tools.filter((tool) => !QUICK_EXCLUDED_TOOLS.has(String(tool.name))) : session.context.tools;
   const displayPrompt = typeof options.displayPrompt === "string" ? options.displayPrompt : options.prompt;
@@ -139,7 +150,9 @@ export async function runSessionTurn(session: AgentSession, options: RunSessionT
     attachments: options.attachments,
     existingImageCount: normalizeInputAttachments(options.attachments).length
   });
-  const modelPrompt = [options.prompt, ingested.promptAppendix].filter((part) => String(part ?? "").trim()).join("\n\n");
+  const imagePaths = savedAttachmentPaths(options.attachments?.filter(item => item.type === "image"));
+  const attachmentContext = [ingested.promptAppendix, imagePaths].filter(Boolean).join("\n\n");
+  const modelPrompt = [options.prompt, attachmentContext].filter((part) => String(part ?? "").trim()).join("\n\n");
   const attachments = [
     ...normalizeInputAttachments(options.attachments),
     ...ingested.visionImages
@@ -202,6 +215,7 @@ export async function runSessionTurn(session: AgentSession, options: RunSessionT
     approve: options.approvalCallback
   });
   session.visualEvidence ??= createVisualEvidenceStore();
+  const toolImages = createToolImageInput();
   const toolRuntime = createToolRuntime({
     cwd: session.cwd,
     config: session.config,
@@ -211,12 +225,15 @@ export async function runSessionTurn(session: AgentSession, options: RunSessionT
     mcpRuntime,
     workflowState: session.workflow,
     visualEvidence: session.visualEvidence,
+    onToolImage: toolImages.add,
     readToolEvidence: (input) => readToolEvidence(session, input, options.env),
     approve: options.approvalCallback,
     askUser: options.userInputCallback,
+    projectWorkSummary: workSummary,
     parentSessionId: session.id,
     backgroundParentSessionId: session.id,
     hooksTrusted: options.hooksTrusted,
+    collectBackgroundResults: options.collectBackgroundResults,
     onBackgroundAgentEvent: (event: Record<string, unknown>) => emitEvent(eventOptions, event),
     onBackgroundTerminalEvent: (event: Record<string, unknown>) => emitEvent(eventOptions, event),
     policy: {
@@ -260,6 +277,7 @@ export async function runSessionTurn(session: AgentSession, options: RunSessionT
   try {
   const historyBeforeTurn = session.messages.slice();
   const archivedUser = persistableUserTurnMessage(options.prompt, options.attachments ?? attachments);
+  if (attachmentContext) archivedUser.attachmentContext = attachmentContext;
   session.messages.push(...persistableContextMessages([archivedUser]));
   appendModelContextArchiveMessages(session, [archivedUser]);
   appendTranscriptMessages(session, [persistableUserTurnMessage(displayPrompt, options.attachments ?? attachments)]);
@@ -343,6 +361,7 @@ export async function runSessionTurn(session: AgentSession, options: RunSessionT
     message === currentUser ? mergePersistableImageSummaries([message], [archivedUser])[0] : message
   ));
   let toolResults: SessionToolResult[] = [];
+  let toolImageMessage: SessionMessage | undefined;
   const turnMessages: SessionMessage[] = [];
   const transcriptTurnMessages: SessionMessage[] = [];
   const maxToolRounds = resolveMainToolRounds(session.config);
@@ -367,6 +386,8 @@ export async function runSessionTurn(session: AgentSession, options: RunSessionT
     if (round > 0) {
       messages = distillLiveImageBlocks(messages, session.visualEvidence);
     }
+    // Keep the image out of history and retain it across a rejected reasoning-effort retry.
+    toolImageMessage ??= toolImages.take();
     const budgetPreparation = await preparePromptBudgetForGateway({
       session,
       prompt: modelPrompt,
@@ -381,7 +402,8 @@ export async function runSessionTurn(session: AgentSession, options: RunSessionT
       hooksTrusted: options.hooksTrusted,
       eventOptions,
       attachments: round === 0 ? visionPreparation.attachments : [],
-      visionAnalysisText: visionPreparation.analysisText
+      visionAnalysisText: visionPreparation.analysisText,
+      toolImageMessage
     });
     messages = budgetPreparation.messages;
     if (budgetPreparation.blocked) {
@@ -396,13 +418,8 @@ export async function runSessionTurn(session: AgentSession, options: RunSessionT
       return { session, output: finalOutput };
     }
 
-    const promptEstimate = estimatePromptPayload({
-      model: session.model,
-      messages,
-      tools,
-      toolResults,
-      gatewayProtocol: sessionGatewayProtocol(session)
-    });
+    const requestMessages = toolImageMessage ? [...messages, toolImageMessage] : messages;
+    const promptEstimate = budgetPreparation.estimate;
     session.lastPromptEstimate = {
       ...promptEstimate,
       round: round + 1,
@@ -410,7 +427,7 @@ export async function runSessionTurn(session: AgentSession, options: RunSessionT
     };
     recordGatewayRoundRequest(metadata, {
       round: round + 1,
-      messageCount: messages.length,
+      messageCount: requestMessages.length,
       toolResultCount: toolResults.length,
       toolSchemaCount: tools.length,
       promptEstimate
@@ -418,7 +435,7 @@ export async function runSessionTurn(session: AgentSession, options: RunSessionT
     await emitEvent(eventOptions, {
       type: "gateway_request_start",
       round: round + 1,
-      messageCount: messages.length,
+      messageCount: requestMessages.length,
       toolResultCount: toolResults.length,
       toolSchemaCount: tools.length,
       promptBytesEstimate: promptEstimate.bytes,
@@ -428,7 +445,7 @@ export async function runSessionTurn(session: AgentSession, options: RunSessionT
       promptToolResultTokensEstimate: promptEstimate.toolResultTokens
     });
     const response = await gateway.sendChat({
-      messages,
+      messages: requestMessages,
       tools,
       toolResults,
       sessionId: session.id,
@@ -514,6 +531,7 @@ export async function runSessionTurn(session: AgentSession, options: RunSessionT
       return { session, output: finalOutput };
     }
 
+    toolImageMessage = undefined;
     const providerUsage = recordSessionProviderUsage(session, response.data.usage, {
       round: round + 1,
       model: response.data.model ?? session.model
@@ -759,9 +777,15 @@ export async function runSessionTurn(session: AgentSession, options: RunSessionT
       toolCalls: summarizeToolCallRequests(response.data.toolCalls)
     });
 
+    const configuredToolLimit = (session.config.context as { maxToolResultBytes?: number } | undefined)?.maxToolResultBytes;
+    const assistantBytes = Buffer.byteLength(JSON.stringify(assistantToolMessage));
+    const maxBytes = toolResultBudget(session.contextWindow, {
+      bytes: promptEstimate.bytes + assistantBytes, tokens: promptEstimate.tokens + Math.ceil(assistantBytes / 4)
+    }, response.data.toolCalls.length, configuredToolLimit);
     let checkpointedResponseBatches = 0;
     toolResults = await executeToolCalls(response.data.toolCalls, toolRuntime, {
       ...eventOptions,
+      delivery: { session, env: options.env, maxBytes, canRead: tools.some(tool => tool.name === "tool_result_read") },
       delegationGuard,
       reviewGate,
       quickSources,

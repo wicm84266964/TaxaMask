@@ -158,6 +158,39 @@ export function updateRunStatusTone() {
 }
 
 export function bindEvents() {
+  // Both the desktop bridge and browser paste replace only the previous workbench attachment.
+  type Picture = { id: string; name: string; data: string; size: number; mimeType: string };
+  let lastPicture = "";
+  let lastContext = "";
+  function putDraft(prompt: string, picture: Picture | null) {
+    if (state.turnSubmitting) return false;
+    if (picture && picture.id === lastPicture) return true;
+    const keep = state.attachments.filter(item => item.id !== lastPicture);
+    const images = keep.filter(item => item.type !== "document");
+    if (picture && (images.length >= MAX_IMAGE_ATTACHMENTS ||
+        picture.size + images.reduce((n, image) => n + (image.size ?? 0), 0) > 24 * 1024 * 1024)) {
+      showError("图片总量超限，请移除部分附件后重新附图。");
+      return true;
+    }
+    const current = els.promptInput.value;
+    const draft = lastContext && (current === lastContext || current.startsWith(lastContext + "\n"))
+      ? current.slice(lastContext.length).trimStart() : current;
+    state.attachments = keep;
+    if (picture) {
+      state.attachments.push({ ...picture, type: "image",
+        previewUrl: "data:" + picture.mimeType + ";base64," + picture.data });
+    }
+    lastPicture = picture?.id ?? "";
+    lastContext = prompt;
+    els.promptInput.value = prompt + "\n\n" + draft;
+    renderAttachmentStrip();
+    els.promptInput.dispatchEvent(new Event("input", { bubbles: true }));
+    els.promptInput.focus();
+    return true;
+  }
+  if (document.documentElement.classList.contains("taxamask-embed")) {
+    Object.assign(window, { taxaMaskDraft: putDraft });
+  }
   bindThreadScrollbar();
   els.refreshSessions.addEventListener("click", () => loadSessions({ feedback: true }));
   els.sessionSearch?.addEventListener("input", () => {
@@ -228,9 +261,22 @@ export function bindEvents() {
   });
   els.promptInput.addEventListener("paste", async (event: ClipboardEvent) => {
     const files = Array.from(event.clipboardData?.files ?? []).filter((file) => classifyComposerFile(file) === "image");
-    if (files.length === 0) {
+    const context = (event.clipboardData?.getData("text/plain") ?? "").replace(/\r\n/g, "\n");
+    if (context.startsWith("这是从 TaxaMask 工作台") || context.startsWith("This is live context from the TaxaMask workbench")) {
+      event.preventDefault();
+      const file = files[0];
+      if (file && file.size > MAX_IMAGE_ATTACHMENT_BYTES) {
+        showError("剪贴板图片超过 8 MiB，请缩小后再试。");
+        return;
+      }
+      try {
+        if (!putDraft(context, file ? await readImageAttachment(file) : null)) showError("正在发送，请稍后重新粘贴。");
+      } catch {
+        showError("读取剪贴板图片失败，请重新粘贴。");
+      }
       return;
     }
+    if (files.length === 0) return;
     event.preventDefault();
     await addAttachmentFiles(files);
   });
@@ -741,7 +787,7 @@ export function applyGoalSnapshot(goal: Record<string, unknown> | null | undefin
   syncPromptPlaceholder();
 }
 
-const DEFAULT_PROMPT_PLACEHOLDER = "输入任务需求，例如：整理这批实验数据并生成一份简洁报告";
+const DEFAULT_PROMPT_PLACEHOLDER = "输入任务，例如整理实验数据并生成报告";
 
 function syncPromptPlaceholder() {
   if (!els.promptInput) return;

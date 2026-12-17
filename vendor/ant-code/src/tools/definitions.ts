@@ -1,7 +1,7 @@
 export const BUILT_IN_TOOLS = Object.freeze([
   {
     name: "tool_result_read",
-    description: "Retrieve original tool output referenced by a tool summary in this session. Use item and nextOffset to page; preserved text follows session redaction and retention policy.",
+    description: "Retrieve a saved original tool result or handoff by evidenceId in this session before considering re-execution. Use item and nextOffset to page; preserved text follows session redaction and retention policy.",
     risk: "read",
     supportsAbort: false,
     inputSchema: { type: "object", required: ["evidenceId"], properties: {
@@ -24,6 +24,17 @@ export const BUILT_IN_TOOLS = Object.freeze([
         startColumn: { type: "integer", minimum: 1, description: "1-based UTF-16 column on startLine; use the returned continuation value for long lines." },
         maxLines: { type: "integer", minimum: 1 }
       }
+    }
+  },
+  {
+    name: "read_image",
+    description: "Inspect a local PNG, JPEG, GIF, or WebP file. Include what to inspect in question. A model with image input receives the pixels in its next request. A text model receives a written analysis from the active gateway's vision model. Workspace and path permissions apply.",
+    risk: "read",
+    supportsAbort: true,
+    inputSchema: {
+      type: "object",
+      required: ["path"],
+      properties: { path: { type: "string" }, question: { type: "string" } }
     }
   },
   {

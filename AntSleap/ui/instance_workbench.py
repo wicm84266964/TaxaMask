@@ -81,6 +81,9 @@ class InstanceWorkbench(QWidget):
             button = QPushButton(label)
             button.clicked.connect(lambda checked=False, cb=callback: self.guard(cb))
             row.addWidget(button)
+        from .agent_visual import picture_button
+        self.agent_picture = picture_button(self, self.get_agent_context, self.agent_requested.emit)
+        row.addWidget(self.agent_picture)
         more = QPushButton("更多操作")
         menu = QMenu(more)
         for label, callback in [("新建项目", self.new_project), ("打开项目", self.open_project),

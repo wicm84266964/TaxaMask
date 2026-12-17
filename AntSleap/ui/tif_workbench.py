@@ -1124,6 +1124,8 @@ class TifWorkbenchWidget(QWidget):
             self.storage_panel_controller.apply_language()
         self.btn_start_center.setText(tt("Start Center", self.lang))
         self.btn_ask_agent.setText(tt("Ask Agent", self.lang))
+        from .agent_visual import describe_picture
+        describe_picture(self.agent_picture, self.lang)
         self.material_table.setHorizontalHeaderLabels(
             ["", tt("ID", self.lang), tt("Name", self.lang), tt("Train", self.lang)]
         )
@@ -2979,6 +2981,7 @@ class TifWorkbenchWidget(QWidget):
             self.slice_axis_combo.setEnabled(available)
 
     def _set_slice_review_unavailable(self, message=""):
+        self._displayed_slice_context = None
         self._set_slice_review_available(False)
         if hasattr(self, "slice_slider"):
             self.slice_slider.blockSignals(True)
@@ -4899,6 +4902,7 @@ class TifWorkbenchWidget(QWidget):
             material_colors=request["material_colors"],
         )
         self._apply_slice_rgb(rgb)
+        self._displayed_slice_context = request["context"]
 
     def _slice_render_request(self, axis, slice_index):
         label_volume = self.label_volume if self.label_volume is not None and self.label_volume.shape == self.image_volume.shape else None
@@ -5003,6 +5007,7 @@ class TifWorkbenchWidget(QWidget):
         if rgb is None:
             return
         self._apply_slice_rgb(rgb)
+        self._displayed_slice_context = context
         if result_token != current_token:
             self.status_label.setText(tt("Loading selected TIF slice...", self.lang))
             return

@@ -1,3 +1,4 @@
+import { modelSupportsImages as canSeeScreen } from "../core/session-messages.ts";
 import crypto from "node:crypto";
 import { loadConfig, type LabAgentConfig } from "../config/load-config.ts";
 import { runHooks } from "../hooks/runner.ts";
@@ -494,6 +495,8 @@ async function runModelSubagent(options: {
     signal: options.signal,
     mcpRuntime,
     onToolImage: toolImages.add,
+    imageCapable: canSeeScreen(scopedConfig, scopedConfig.modelAlias),
+    allowedToolNames: allowedTools,
     readToolEvidence: (input) => readToolEvidence(budgetSession, input, options.env),
     workflowState: options.workflowState,
     approve: options.approvalCallback,
@@ -920,6 +923,7 @@ async function runModelSubagent(options: {
 
   // Unreachable: subagents stop via final response, interruption, or non-round budget guard.
   } finally {
+    await toolRuntime.close();
     mcpRuntime.close();
   }
 }
@@ -1317,6 +1321,7 @@ function boundedPositive(value: unknown, limit: unknown) {
 }
 
 function summarizeToolInput(name: string, input: Record<string, unknown> = {}) {
+  if (name === "computer" || name === "browser") return String(input.action ?? "");
   if (name === "read_file") {
     return `path=${input.path ?? "?"}, maxBytes=${input.maxBytes ?? "default"}`;
   }
@@ -1480,7 +1485,7 @@ function requiresWriteScope(profile: AgentProfile | Record<string, unknown> = EM
  * @param {Set<string>} allowedTools
  */
 function removeWriteCapability(allowedTools: Set<string>) {
-  for (const tool of ["write_file", "edit_file", "powershell", "bash", "mcp_call", "skill_run", "todo_write", "plan_update"]) {
+  for (const tool of ["write_file", "edit_file", "powershell", "bash", "mcp_call", "computer", "browser", "skill_run", "todo_write", "plan_update"]) {
     allowedTools.delete(tool);
   }
 }

@@ -568,6 +568,26 @@ class GuiSmokeTests(unittest.TestCase):
         finally:
             window.deleteLater()
 
+    def test_agent_takeover_shortcut_works_outside_chat(self):
+        window = self._make_window()
+        try:
+            panel = window.agent_panel
+            requests = []
+            panel._dashboard_json_request = lambda path, payload: (
+                requests.append((path, payload)) or {"mode": "takeover"}
+            )
+            self.assertEqual(window.agent_takeover.shortcut().toString(), "Ctrl+Shift+F12")
+            self.assertFalse(window.agent_takeover.isEnabled())
+            panel.running_state_changed.emit("running")
+            window.agent_takeover.trigger()
+            panel.running_state_changed.emit("stopped")
+            self.assertFalse(window.agent_takeover.isEnabled())
+            self.assertEqual(requests, [("/api/computer/control", {"action": "takeover"})])
+            if panel.ant_code_runtime != "wsl":
+                self.assertEqual(panel._dashboard_environment()["TAXAMASK_HOST_PID"], str(os.getpid()))
+        finally:
+            window.deleteLater()
+
     def test_agent_panel_embeds_ant_code_dashboard_controls(self):
         window = self._make_window()
         try:

@@ -174,6 +174,8 @@ export type TurnChangeTracker = {
 };
 
 export type RunSessionTurnOptions = {
+  mcpOwner?: object;
+  controlDirectory?: string;
   collectBackgroundResults?: boolean;
   prompt: string;
   projectWorkSummary?: string;
@@ -189,7 +191,7 @@ export type RunSessionTurnOptions = {
     decision: Record<string, unknown>;
     definition: Record<string, unknown>;
   }) => boolean | Promise<boolean>;
-  userInputCallback?: (input: Record<string, unknown>) => Promise<Record<string, unknown>> | Record<string, unknown>;
+  userInputCallback?: (input: Record<string, unknown>, dismissed?: AbortSignal) => Promise<Record<string, unknown>> | Record<string, unknown>;
   onEvent?: (event: SessionEvent) => void | Promise<void>;
   onUserMessageCheckpointed?: () => void;
   onAntEvent?: (event: Record<string, unknown>) => void | Promise<void>;

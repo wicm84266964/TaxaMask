@@ -119,6 +119,14 @@ class MainWindowStartCenterMixin:
         self.agent_panel = TaxaMaskAgentPanel(self.current_lang)
         self.agent_panel.status_changed.connect(self._handle_agent_dashboard_status_changed)
         self.agent_panel.running_state_changed.connect(self._handle_agent_running_state_changed)
+        # Keep takeover reachable when the agent switches away from its own chat.
+        self.agent_takeover = QAction(self)
+        self.agent_takeover.setShortcut("Ctrl+Shift+F12")
+        self.agent_takeover.setShortcutContext(Qt.ApplicationShortcut)
+        self.agent_takeover.setAutoRepeat(False)
+        self.agent_takeover.setEnabled(False)
+        self.agent_takeover.triggered.connect(self.agent_panel.take_over_computer)
+        self.addAction(self.agent_takeover)
 
         header = QWidget()
         apply_surface_role(header, SURFACE_ROLE_PANEL, "startCenterHeader")
@@ -532,6 +540,7 @@ class MainWindowStartCenterMixin:
 
     def _handle_agent_running_state_changed(self, state):
         self._agent_running_state = str(state or "stopped")
+        self.agent_takeover.setEnabled(self._agent_running_state == "running")
         self._apply_agent_running_state_buttons()
 
     def _apply_agent_running_state_buttons(self):

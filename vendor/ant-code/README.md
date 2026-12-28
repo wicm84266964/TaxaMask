@@ -6,8 +6,10 @@ Ant-Code is part of the TaxaMask source release, not a third-party dependency. T
 
 ## Versioning
 
-This copy selectively incorporates the Ant Code 2.2.1 Dashboard and shared runtime as `2.2.1-taxamask.1`. It adds image reading, document context on resume, adaptive context compression, evidence retrieval, quick-mode project rules and updated local math and diagram renderers. TaxaMask provides workbench image drafts, the chat file list, host theme and source-write guard. Standalone source updating, TUI updates and SuperAgent are outside this synchronization. The embedded version is independent of the TaxaMask application version. Node.js 22.18+ is required. The TaxaMask entry is `src/cli/dashboard-embed.ts`.
+This copy selectively incorporates the Ant Code 2.3.0 Dashboard and shared runtime as `2.3.0-taxamask.1`. The 2.3.0 update includes desktop and browser actions, cross-process takeover, ranked literature search, web PDF extraction, passage lookup and session-scoped MCP connections. The Qt header hosts the computer menu, and Ctrl+Shift+F12 requests takeover inside TaxaMask. A native host PID distinguishes this application from other Python windows. The existing project and adapter approvals also apply to browser downloads and saved screenshots. TaxaMask provides workbench image drafts, the chat file list, host theme and source-write guard. Standalone source updating, TUI updates and SuperAgent are outside this synchronization. The embedded version is independent of the TaxaMask application version. Node.js 22.18+ is required. The TaxaMask entry is `src/cli/dashboard-embed.ts`.
 
+
+Run `npm run test:embedded` for the maintained unit tests and `npm run test:embedded-browser` for the local browser fixtures. Set `ANT_CODE_BROWSER_EXECUTABLE` when the test browser is outside the default path.
 
 ## What Is Included
 

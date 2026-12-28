@@ -1,3 +1,4 @@
+import { computerStatus, control, isComputerControl } from "../computer/coordinator.ts";
 import { spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs/promises";
@@ -13,6 +14,7 @@ type JsonObject = Record<string, unknown>;
 const EMPTY_JSON: JsonObject = {};
 type DashboardServerOptions = {
   runtime: DashboardRuntime;
+  controlDirectory?: string;
   cwd: string;
   host?: string;
   publicDir?: string;
@@ -742,6 +744,15 @@ async function routeRequest(req: http.IncomingMessage, res: http.ServerResponse,
     const body = isJsonObject(requestBody) ? requestBody : EMPTY_JSON;
     const result = await options.runtime.applyGoal(body);
     return sendJson(res, responseStatus(result, 200, 400), result);
+  }
+  if (req.method === "GET" && url.pathname === "/api/computer/status") {
+    return sendJson(res, 200, { ok: true, ...await computerStatus(options.controlDirectory) });
+  }
+  if (req.method === "POST" && url.pathname === "/api/computer/control") {
+    const body = isJsonObject(requestBody) ? requestBody : EMPTY_JSON;
+    const action = String(body.action ?? "status");
+    if (!isComputerControl(action)) return sendJson(res, 400, {ok:false,error:"未知操作"});
+    return sendJson(res, 200, {ok:true, ...await control(action, options.controlDirectory)});
   }
   if (req.method === "POST" && url.pathname === "/api/turns/interrupt") {
     const body = isJsonObject(requestBody) ? requestBody : EMPTY_JSON;

@@ -157,6 +157,105 @@ export function updateRunStatusTone() {
   els.runStatus.dataset.tone = tone;
 }
 
+function bindComputerMenu() {
+  const trigger = document.querySelector<HTMLButtonElement>("#computer-control");
+  const label = trigger?.querySelector("span");
+  const menu = document.querySelector<HTMLElement>("#computer-menu");
+  const group = trigger?.parentElement;
+  if (!trigger || !label || !menu || !group) return;
+  const embedded = document.documentElement.classList.contains("taxamask-embed");
+  if (embedded) document.querySelector(".header-actions")?.prepend(group);
+  const items = Array.from(menu.querySelectorAll<HTMLButtonElement>("button"));
+  const english = new URLSearchParams(location.search).get("taxamask_lang") === "en";
+  const labels: Record<string, string> = english
+    ? { ready: "Computer", pause: "Paused", takeover: "Manual control", stop: "Stopped", unknown: "Status unknown" }
+    : { ready: "电脑操控", pause: "操控已暂停", takeover: "人工接管中", stop: "操控已停止", unknown: "状态未知" };
+  const scope = english ? "All managed actions for this OS user" : "影响当前系统用户的全部受管操作";
+  if (english) {
+    menu.setAttribute("aria-label", "Computer controls");
+    const names = ["Status", "Pause", "Take over", "Resume", "Stop all actions"];
+    items.forEach((item, index) => { if (item.lastChild) item.lastChild.textContent = names[index]; });
+  }
+  if (embedded) {
+    const takeover = menu.querySelector<HTMLButtonElement>('[value="takeover"]');
+    if (takeover) takeover.title = "TaxaMask · Ctrl+Shift+F12";
+  }
+  let epoch = -1;
+  let activeRequests = 0;
+  function update(result: { mode?: unknown; epoch?: unknown; message?: unknown }) {
+    if (!trigger || !label) return;
+    const revision = Number(result.epoch);
+    if (revision < epoch) return;
+    if (Number.isFinite(revision)) epoch = revision;
+    const mode = String(result.mode ?? "unknown");
+    const title = labels[mode] ?? labels.unknown;
+    trigger.dataset.mode = mode;
+    if (label.textContent !== title) label.textContent = title;
+    trigger.setAttribute("aria-label", title);
+    trigger.title = (english ? title : String(result.message ?? title)) + " · " + scope;
+  }
+  async function refresh() {
+    if (document.hidden || activeRequests) return;
+    activeRequests++;
+    try {
+      const result = await getJson("/api/computer/status", { silent: true, timeoutMs: 3000 });
+      update(result.ok ? result : {});
+    } catch { update({}); }
+    finally { activeRequests--; }
+  }
+  if (embedded) {
+    void refresh();
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    window.setInterval(refresh, 3000);
+  }
+  const close = (restoreFocus = false) => {
+    menu.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+    if (restoreFocus) trigger.focus();
+  };
+  const open = (index: number) => {
+    if (embedded && menu.hidden) void refresh();
+    menu.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    items[index]?.focus();
+  };
+  trigger.addEventListener("click", () => menu.hidden ? open(0) : close());
+  group.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !menu.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+      return;
+    }
+    const current = items.findIndex(item => item === event.target);
+    let next: number;
+    if (event.key === "ArrowDown") next = (current + 1) % items.length;
+    else if (event.key === "ArrowUp") next = current <= 0 ? items.length - 1 : current - 1;
+    else if (event.key === "Home" && !menu.hidden) next = 0;
+    else if (event.key === "End" && !menu.hidden) next = items.length - 1;
+    else return;
+    event.preventDefault();
+    open(next);
+  });
+  const closeOutside = (event: Event) => {
+    if (!menu.hidden && event.target instanceof Node && !group.contains(event.target)) close();
+  };
+  document.addEventListener("pointerdown", closeOutside);
+  document.addEventListener("focusin", closeOutside);
+  for (const item of items) item.addEventListener("click", async () => {
+    close(true);
+    activeRequests++;
+    try {
+      const result = await postJson("/api/computer/control", { action: item.value });
+      if (!result.ok) throw new Error(result.error || "无法更新操控状态");
+      update(result);
+      showNotice(String(result.message), scope);
+    } catch (error) { showError(error instanceof Error ? error.message : String(error)); }
+    finally { activeRequests--; }
+  });
+}
+
 export function bindEvents() {
   // Both the desktop bridge and browser paste replace only the previous workbench attachment.
   type Picture = { id: string; name: string; data: string; size: number; mimeType: string };
@@ -312,6 +411,7 @@ export function bindEvents() {
   });
   els.refreshSchedules?.addEventListener("click", () => void loadSchedules());
   els.scheduleList?.addEventListener("click", (event: Event) => void handleScheduleAction(event));
+  bindComputerMenu();
   els.shutdownButton.addEventListener("click", showShutdownPanel);
   els.headerShutdownButton.addEventListener("click", showShutdownPanel);
   els.shutdownCancel.addEventListener("click", hideShutdownPanel);

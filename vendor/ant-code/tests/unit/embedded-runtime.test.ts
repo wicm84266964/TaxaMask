@@ -5,11 +5,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
+import { buildApprovalPreview } from "../../src/dashboard/permissions.ts";
 import { applyTaxaMaskEmbedMode } from "../../src/dashboard/public/app-embed.ts";
 import { collectSessionFiles } from "../../src/dashboard/files.ts";
 import { sameTranscriptSlice } from "../../src/dashboard/runtime/session-records.ts";
 import { taxamaskSourceWriteDecision } from "../../src/permissions/taxamask-source-guard.ts";
 import { loadSkills } from "../../src/skills/registry.ts";
+import { createToolRuntime } from "../../src/tools/runtime.ts";
 import { BUILT_IN_TOOLS } from "../../src/tools/definitions.ts";
 import { readImageTool } from "../../src/tools/file-tools.ts";
 import { createToolImageInput } from "../../src/core/visual-evidence.ts";
@@ -68,9 +70,9 @@ function fakeClassList() {
   };
 }
 
-test("package version and engines match the TaxaMask 2.2 TypeScript embed", async () => {
+test("package version and engines match the TaxaMask 2.3 TypeScript embed", async () => {
   const pkg = JSON.parse(await fs.readFile(path.join(PACKAGE_ROOT, "package.json"), "utf8"));
-  assert.equal(pkg.version, "2.2.1-taxamask.1");
+  assert.equal(pkg.version, "2.3.0-taxamask.1");
   assert.equal(pkg.engines.node, ">=22.18");
   assert.equal(pkg.bin["ant-code"], "./src/cli/index.ts");
 });
@@ -141,6 +143,32 @@ test("TaxaMask source-write guard distinguishes source vs adapter writes", () =>
   assert.equal(adapter.blocked, true);
   assert.equal(adapter.requiresApproval, true);
   assert.equal(adapter.scope, "taxamask.adapter");
+});
+
+test("computer approvals identify the target and distinguish transfers from text edits", () => {
+  const lines = buildApprovalPreview({toolName:"browser",input:{action:"download",target:"https://example.org",path:"paper.pdf"}});
+  assert.match(lines.join(" "), /download.*example.org.*paper.pdf/);
+  const save = buildApprovalPreview({toolName:"write_file",input:{path:"AntSleap/main.py",computerAction:"下载文件"}});
+  assert.deepEqual(save, ["下载文件", "文件 AntSleap/main.py"]);
+});
+
+test("computer batch writes use the TaxaMask source and adapter approvals before saving", async t => {
+  const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "taxamask-controls-230-"));
+  t.after(() => fs.rm(cwd, { recursive: true, force: true }));
+  const config = JSON.parse(await fs.readFile(path.join(TAXAMASK_ROOT, "AntSleap/config/taxamask_ant_code.config.json"), "utf8"));
+  const scopes = [];
+  const rt = createToolRuntime({
+    cwd, config, hooksTrusted: true, controlDirectory: cwd, policy: { fullAccess: true },
+    approve(request) { scopes.push(request.decision.taxamask?.scope); return false; }
+  });
+  t.after(() => rt.close());
+  for (const file of ["AntSleap/main.py", "external_backends/example.py"]) {
+    const result = await rt.execute("computer", {
+      action: "batch", args: { actions: [{ action: "screenshot", path: file, overwrite: true }] }
+    });
+    assert.equal(result.error?.code, "COMPUTER_DENIED", JSON.stringify(result));
+  }
+  assert.deepEqual(scopes, ["taxamask.source_development", "taxamask.adapter"]);
 });
 
 test("Dashboard embed bootstrap applies taxamask-embed when taxamask_embed is in the query", () => {

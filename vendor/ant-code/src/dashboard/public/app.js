@@ -913,6 +913,7 @@ function restoreModalAttribute(element, name, value) {
   else element.setAttribute(name, String(value));
 }
 function handleGlobalKeydown(event) {
+  if (event.target instanceof HTMLOptionElement) return;
   const activeModal = state.modalContext?.modal;
   if (activeModal) {
     if (event.key === "Tab") {
@@ -4020,6 +4021,110 @@ function updateRunStatusTone3() {
   }
   els.runStatus.dataset.tone = tone;
 }
+function bindComputerMenu() {
+  const trigger = document.querySelector("#computer-control");
+  const label = trigger?.querySelector("span");
+  const menu = document.querySelector("#computer-menu");
+  const group = trigger?.parentElement;
+  if (!trigger || !label || !menu || !group) return;
+  const embedded = document.documentElement.classList.contains("taxamask-embed");
+  if (embedded) document.querySelector(".header-actions")?.prepend(group);
+  const items = Array.from(menu.querySelectorAll("button"));
+  const english = new URLSearchParams(location.search).get("taxamask_lang") === "en";
+  const labels = english ? { ready: "Computer", pause: "Paused", takeover: "Manual control", stop: "Stopped", unknown: "Status unknown" } : { ready: "电脑操控", pause: "操控已暂停", takeover: "人工接管中", stop: "操控已停止", unknown: "状态未知" };
+  const scope = english ? "All managed actions for this OS user" : "影响当前系统用户的全部受管操作";
+  if (english) {
+    menu.setAttribute("aria-label", "Computer controls");
+    const names = ["Status", "Pause", "Take over", "Resume", "Stop all actions"];
+    items.forEach((item, index) => {
+      if (item.lastChild) item.lastChild.textContent = names[index];
+    });
+  }
+  if (embedded) {
+    const takeover = menu.querySelector('[value="takeover"]');
+    if (takeover) takeover.title = "TaxaMask · Ctrl+Shift+F12";
+  }
+  let epoch = -1;
+  let activeRequests = 0;
+  function update(result) {
+    if (!trigger || !label) return;
+    const revision = Number(result.epoch);
+    if (revision < epoch) return;
+    if (Number.isFinite(revision)) epoch = revision;
+    const mode = String(result.mode ?? "unknown");
+    const title = labels[mode] ?? labels.unknown;
+    trigger.dataset.mode = mode;
+    if (label.textContent !== title) label.textContent = title;
+    trigger.setAttribute("aria-label", title);
+    trigger.title = (english ? title : String(result.message ?? title)) + " · " + scope;
+  }
+  async function refresh() {
+    if (document.hidden || activeRequests) return;
+    activeRequests++;
+    try {
+      const result = await getJson("/api/computer/status", { silent: true, timeoutMs: 3e3 });
+      update(result.ok ? result : {});
+    } catch {
+      update({});
+    } finally {
+      activeRequests--;
+    }
+  }
+  if (embedded) {
+    void refresh();
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    window.setInterval(refresh, 3e3);
+  }
+  const close = (restoreFocus = false) => {
+    menu.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+    if (restoreFocus) trigger.focus();
+  };
+  const open = (index) => {
+    if (embedded && menu.hidden) void refresh();
+    menu.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    items[index]?.focus();
+  };
+  trigger.addEventListener("click", () => menu.hidden ? open(0) : close());
+  group.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !menu.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+      return;
+    }
+    const current = items.findIndex((item) => item === event.target);
+    let next;
+    if (event.key === "ArrowDown") next = (current + 1) % items.length;
+    else if (event.key === "ArrowUp") next = current <= 0 ? items.length - 1 : current - 1;
+    else if (event.key === "Home" && !menu.hidden) next = 0;
+    else if (event.key === "End" && !menu.hidden) next = items.length - 1;
+    else return;
+    event.preventDefault();
+    open(next);
+  });
+  const closeOutside = (event) => {
+    if (!menu.hidden && event.target instanceof Node && !group.contains(event.target)) close();
+  };
+  document.addEventListener("pointerdown", closeOutside);
+  document.addEventListener("focusin", closeOutside);
+  for (const item of items) item.addEventListener("click", async () => {
+    close(true);
+    activeRequests++;
+    try {
+      const result = await postJson("/api/computer/control", { action: item.value });
+      if (!result.ok) throw new Error(result.error || "无法更新操控状态");
+      update(result);
+      showNotice2(String(result.message), scope);
+    } catch (error) {
+      showError(error instanceof Error ? error.message : String(error));
+    } finally {
+      activeRequests--;
+    }
+  });
+}
 function bindEvents3() {
   let lastPicture = "";
   let lastContext = "";
@@ -4174,6 +4279,7 @@ function bindEvents3() {
   });
   els.refreshSchedules?.addEventListener("click", () => void loadSchedules());
   els.scheduleList?.addEventListener("click", (event) => void handleScheduleAction(event));
+  bindComputerMenu();
   els.shutdownButton.addEventListener("click", showShutdownPanel3);
   els.headerShutdownButton.addEventListener("click", showShutdownPanel3);
   els.shutdownCancel.addEventListener("click", hideShutdownPanel);
@@ -7319,8 +7425,17 @@ function networkSettingsHtml6() {
           </label>
           <label class="settings-field-stack">
             <span><strong>允许的主机</strong>${network.managedAllowedHosts.length > 0 ? `<small>环境追加 ${network.managedAllowedHosts.length} 个</small>` : ""}</span>
-            <textarea name="allowedHosts" rows="10" spellcheck="false"${settingsDisabled6(false)}>${escapeHtml(network.allowedHosts.join("\n"))}</textarea>
+            <textarea name="allowedHosts" rows="6" spellcheck="false"${settingsDisabled6(false)}>${escapeHtml(network.allowedHosts.join("\n"))}</textarea>
           </label>
+        </div>
+        <div class="settings-control-list" role="group" aria-labelledby="settings-computer-title">
+          <strong class="settings-control-title" id="settings-computer-title">后台主机电脑操控</strong>
+          ${settingsToggleHtml6("browser", "浏览器自动化", network.computer?.browser !== false)}
+          ${settingsToggleHtml6("headless", "隔离浏览器在后台运行", network.computer?.headless !== false)}
+          ${settingsToggleHtml6("desktop", "桌面观察与窗口操作", network.computer?.desktop !== false)}
+          ${settingsToggleHtml6("keyboard", "键鼠和控件输入", network.computer?.keyboard !== false)}
+          ${settingsToggleHtml6("screenshots", "允许截图", network.computer?.screenshots !== false)}
+          ${settingsToggleHtml6("sendImages", "允许向当前模型发送画面", network.computer?.sendImages !== false)}
         </div>
       </section>
       ${settingsFormActions6()}
@@ -7734,11 +7849,16 @@ async function saveSettingsConfig3(event) {
     return Boolean(control instanceof HTMLInputElement && control.checked);
   };
   const value = (name) => String(field(name)?.value ?? "");
+  const changedFields = changedSettingsFields6(form);
   const settings = section === "transcript" ? {
     enabled: checked("enabled"),
     retentionDays: value("retentionDays") === "forever" ? null : Number(value("retentionDays")),
     encryption: value("encryption")
-  } : section === "network" ? { mode: value("mode"), allowedHosts: value("allowedHosts") } : section === "agents" ? {
+  } : section === "network" ? {
+    mode: value("mode"),
+    allowedHosts: value("allowedHosts"),
+    ...Object.fromEntries(["browser", "desktop", "keyboard", "screenshots", "sendImages", "headless"].filter((key) => changedFields.includes(key)).map((key) => [key, checked(key)]))
+  } : section === "agents" ? {
     maxParallelReadonlyAgentRuns: Number(value("maxParallelReadonlyAgentRuns")),
     backgroundWakeupEnabled: checked("backgroundWakeupEnabled"),
     backgroundByDefault: checked("backgroundByDefault"),
@@ -7750,7 +7870,6 @@ async function saveSettingsConfig3(event) {
     timeoutMs: Number(value("timeoutSeconds")) * 1e3,
     idleTimeoutMs: Number(value("idleTimeoutSeconds")) * 1e3
   };
-  const changedFields = changedSettingsFields6(form);
   state.settingsSaveTarget = value("saveTarget") === "global" ? "global" : "project";
   state.settingsSaving = true;
   state.settingsFeedback = null;
@@ -9841,6 +9960,7 @@ function normalizeDashboardSettings3(value) {
       mode: network.mode === "offline" || network.mode === "lab-only" || network.mode === "approved-web" || network.mode === "open-dev" ? network.mode : "approved-web",
       allowedModes: Array.isArray(network.allowedModes) ? network.allowedModes.map(String).filter((mode) => mode === "offline" || mode === "lab-only" || mode === "approved-web" || mode === "open-dev") : ["offline", "lab-only", "approved-web", "open-dev"],
       allowedHosts: Array.isArray(network.allowedHosts) ? network.allowedHosts.map(String) : [],
+      computer: isPlainObject(network.computer) ? Object.fromEntries(Object.entries(network.computer).filter(([, value2]) => typeof value2 === "boolean")) : {},
       managedAllowedHosts: Array.isArray(network.managedAllowedHosts) ? network.managedAllowedHosts.map(String) : []
     },
     agents: {

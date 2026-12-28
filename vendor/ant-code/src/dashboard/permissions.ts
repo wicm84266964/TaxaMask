@@ -88,7 +88,23 @@ export function buildApprovalPreview(request: Record<string, unknown> = {}) {
   const input = asRecord(sanitizeSensitiveValue(request.input ?? {}));
   const decision = asRecord(request.decision);
   const definition = asRecord(request.definition);
+  if (toolName === "computer" || toolName === "browser") {
+    const action = String(input.action ?? "");
+    return [
+      (toolName === "computer" ? "桌面操作" : "浏览器操作") + " · " + action,
+      input.target ? "目标 " + truncate(input.target, 180) : null,
+      input.path ? "文件 " + truncate(input.path, 180) : null,
+      input.overwrite ? "允许覆盖同名文件" : null,
+      input.name || input.selector || input.elementId
+        ? "控件 " + truncate(input.name ?? input.selector ?? input.elementId, 120) : null,
+      input.key ? "按键 " + truncate(input.key, 80) : null,
+      input.x != null && input.y != null ? "位置 " + input.x + ", " + input.y : null,
+      input.checks ? truncate(JSON.stringify(input.checks), 300) : null,
+      input.code ? truncate(input.code, 220) : null
+    ].filter(Boolean);
+  }
   if (toolName === "write_file") {
+    if (input.computerAction) return [String(input.computerAction), "文件 " + input.path];
     return [
       `path: ${input.path ?? "unknown"}`,
       `内容：${Buffer.byteLength(String(input.content ?? ""), "utf8")} 字节`

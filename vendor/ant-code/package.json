@@ -1,6 +1,6 @@
 {
   "name": "@ant-code/cli",
-  "version": "2.2.1-taxamask.1",
+  "version": "2.3.0-taxamask.1",
   "description": "First-party Ant-Code Agent Center runtime embedded by TaxaMask.",
   "type": "module",
   "private": true,
@@ -31,6 +31,8 @@
     "verify:gateway": "node scripts/verify-gateway-compat.ts",
     "build:dashboard-assets": "node scripts/build-dashboard-assets.ts",
     "verify:release": "npm run check && npm run verify:gateway",
+    "test:embedded": "node scripts/run-tests.ts tests/unit/embedded-runtime.test.ts tests/unit/computer.test.ts tests/unit/mcp-web-upgrade.test.ts",
+    "test:embedded-browser": "node --test tests/browser/embedded-controls.test.ts tests/browser/computer-browser.test.ts",
     "test": "node scripts/run-tests.ts"
   },
   "engines": {
@@ -42,6 +44,7 @@
     "ink": "^6.8.0",
     "katex": "0.18.10",
     "mermaid": "12.4.1",
+    "playwright-core": "1.61.1",
     "react": "^19.2.5",
     "typescript": "6.0.3",
     "unpdf": "^1.8.1",
@@ -51,7 +54,6 @@
     "@types/node": "20.19.43",
     "axe-core": "4.12.1",
     "esbuild": "^0.28.2",
-    "playwright-core": "1.61.1",
     "postject": "^1.0.0-alpha.6"
   }
 }

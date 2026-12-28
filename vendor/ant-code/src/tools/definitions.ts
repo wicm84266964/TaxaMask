@@ -1,3 +1,11 @@
+function operationTool(name: "computer" | "browser", description: string) {
+  return { name, description, risk: "browser", supportsAbort: true, inputSchema: {
+    type: "object", required: ["action"], properties: {
+      action: { type: "string" }, args: { type: "object" }
+    }
+  } };
+}
+
 export const BUILT_IN_TOOLS = Object.freeze([
   {
     name: "tool_result_read",
@@ -505,6 +513,8 @@ export const BUILT_IN_TOOLS = Object.freeze([
       }
     }
   },
+  operationTool("computer", "Desktop controls. Use help for args, windows to select, then observe. For this TaxaMask instance prefer taxamaskHost windows, verify the workbench and re-observe after takeover. Use takeover for login. Recheck uncertain actions."),
+  operationTool("browser", "Interactive browser. Use help for args, open {url}, observe, click or fill by role/name. Prefer web_fetch for static pages."),
   {
     name: "mcp_list",
     description: "List configured MCP servers, tools, prompts, resources, or read a resource from one configured MCP server.",
@@ -515,7 +525,9 @@ export const BUILT_IN_TOOLS = Object.freeze([
       properties: {
         server: { type: "string" },
         kind: { type: "string", enum: ["tools", "prompts", "resources", "resource"] },
-        uri: { type: "string" }
+        uri: { type: "string" },
+        tool: { type: "string", description: "Return the complete definition of one named tool." },
+        refresh: { type: "boolean" }
       }
     }
   },
@@ -545,6 +557,10 @@ export const BUILT_IN_TOOLS = Object.freeze([
       properties: {
         url: { type: "string" },
         format: { type: "string", enum: ["text", "markdown", "html"] },
+        pageStart: { type: "integer", minimum: 1 },
+        find: { type: "string", description: "Locate a heading or text passage." },
+        offset: { type: "integer", minimum: 0 },
+        refresh: { type: "boolean" },
         timeoutMs: { type: "number" },
         maxBytes: { type: "number" }
       }
@@ -552,7 +568,7 @@ export const BUILT_IN_TOOLS = Object.freeze([
   },
   {
     name: "web_search",
-    description: "Search the public web through Wikipedia, Bing HTML, and DuckDuckGo HTML, or a configured SearXNG endpoint. Results are best-effort and must be cited.",
+    description: "Search permitted sources, including configured search APIs and official documentation. Prefer domains for authoritative sources. Verify URLs with web_fetch and cite sources.",
     risk: "network",
     supportsAbort: true,
     inputSchema: {
@@ -562,7 +578,9 @@ export const BUILT_IN_TOOLS = Object.freeze([
         query: { type: "string" },
         maxResults: { type: "number" },
         timeoutMs: { type: "number" },
-        searxngUrl: { type: "string" }
+        searxngUrl: { type: "string" },
+        domains: { type: "array", items: { type: "string" }, description: "Restrict results to these domains and their subdomains." },
+        refresh: { type: "boolean" }
       }
     }
   },

@@ -43,6 +43,7 @@ export const SLASH_COMMANDS = Object.freeze([
   command("branch", "会话", "分支", "显示本地分支可用性。", { disabledReason: "会话分支元数据暂缓" }),
   command("stash", "会话", "暂存", "显示提示暂存可用性。", { disabledReason: "提示暂存暂缓" }),
   command("background", "会话", "后台", "运行、取消或查看本地后台子任务。"),
+  command("computer", "扩展", "电脑操控", "查看本机状态或 pause、takeover、resume、stop。"),
   command("mcp", "扩展", "MCP", "显示已配置 MCP 服务器。"),
   command("agents", "扩展", "子智能体", "显示可用子智能体、任务组和配置。"),
   command("skills", "扩展", "技能", "显示或读取本地技能指令资源。")

@@ -698,6 +698,7 @@ exec "$@"
         if self.ant_code_runtime == "wsl":
             env["TAXAMASK_ANTCODE_RUNTIME_EFFECTIVE"] = "wsl"
             return env
+        env["TAXAMASK_HOST_PID"] = str(os.getpid())
         ant_root = Path(self.ant_code_root)
         if ant_root.exists():
             env["LAB_AGENT_PACKAGE_ROOT"] = str(ant_root)
@@ -2774,6 +2775,21 @@ exec "$@"
             if report_error:
                 self._update_status_label(at("Unable to start Ant-Code: {0}", self.lang).format(self._preflight_error))
             return False
+
+    def take_over_computer(self):
+        from PySide6.QtGui import QCursor
+        from PySide6.QtWidgets import QToolTip
+
+        try:
+            result = self._dashboard_json_request("/api/computer/control", {"action": "takeover"})
+            if result.get("mode") != "takeover":
+                raise RuntimeError(result.get("message") or "Unexpected control state")
+            message = ("已人工接管。可在智能体中心的“电脑操控”中继续。"
+                       if self.lang == "zh" else "Manual control. Resume from Computer in Agent Center.")
+        except Exception as exc:
+            message = ("接管未确认，请查看电脑操控状态。" if self.lang == "zh"
+                       else "Takeover unconfirmed. Check the computer control status.") + str(exc)
+        QToolTip.showText(QCursor.pos(), message, self.window())
 
     def _fetch_dashboard_json(self, path, timeout=2.0):
         return self._dashboard_json_request(path, timeout=timeout)

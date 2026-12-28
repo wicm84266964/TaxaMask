@@ -195,6 +195,13 @@ vendor/ant-code/docs/phase-0/
 vendor/ant-code/tests/**
 !vendor/ant-code/tests/unit/
 !vendor/ant-code/tests/unit/embedded-runtime.test.ts
+!vendor/ant-code/tests/unit/computer.test.ts
+!vendor/ant-code/tests/unit/mcp-web-upgrade.test.ts
+!vendor/ant-code/tests/fixtures/
+!vendor/ant-code/tests/fixtures/mcp-echo-server.ts
+!vendor/ant-code/tests/browser/
+!vendor/ant-code/tests/browser/computer-browser.test.ts
+!vendor/ant-code/tests/browser/embedded-controls.test.ts
 vendor/ant-code/scripts/audit-common.js
 vendor/ant-code/scripts/build-windows-exe.js
 vendor/ant-code/scripts/dependency-audit-common.js

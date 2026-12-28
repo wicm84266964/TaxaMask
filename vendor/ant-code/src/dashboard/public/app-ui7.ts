@@ -628,6 +628,9 @@ export function normalizeDashboardSettings(value: unknown): DashboardSettings {
         ? network.allowedModes.map(String).filter((mode) => mode === "offline" || mode === "lab-only" || mode === "approved-web" || mode === "open-dev")
         : ["offline", "lab-only", "approved-web", "open-dev"],
       allowedHosts: Array.isArray(network.allowedHosts) ? network.allowedHosts.map(String) : [],
+      computer: isPlainObject(network.computer)
+        ? Object.fromEntries(Object.entries(network.computer).filter(([, value]) => typeof value === "boolean")) as Record<string, boolean>
+        : {},
       managedAllowedHosts: Array.isArray(network.managedAllowedHosts) ? network.managedAllowedHosts.map(String) : []
     },
     agents: {

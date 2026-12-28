@@ -1,18 +1,19 @@
 {
   "name": "@ant-code/cli",
-  "version": "2.2.1-taxamask.1",
+  "version": "2.3.0-taxamask.1",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
       "name": "@ant-code/cli",
-      "version": "2.2.1-taxamask.1",
+      "version": "2.3.0-taxamask.1",
       "dependencies": {
         "@napi-rs/canvas": "1.0.9",
         "@vscode/ripgrep": "1.18.0",
         "ink": "^6.8.0",
         "katex": "0.18.10",
         "mermaid": "12.4.1",
+        "playwright-core": "1.61.1",
         "react": "^19.2.5",
         "typescript": "6.0.3",
         "unpdf": "^1.8.1",
@@ -26,7 +27,6 @@
         "@types/node": "20.19.43",
         "axe-core": "4.12.1",
         "esbuild": "^0.28.2",
-        "playwright-core": "1.61.1",
         "postject": "^1.0.0-alpha.6"
       },
       "engines": {
@@ -2349,7 +2349,6 @@
       "version": "1.61.1",
       "resolved": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.61.1.tgz",
       "integrity": "sha512-h7Qlt6m4REp25qvIdvbDtVmD4LqVXfpRxhORv9L0jzETM05p4fuPJ3dKyuSXQxDSbXnmS79HAgi9589lGSpLkg==",
-      "dev": true,
       "license": "Apache-2.0",
       "bin": {
         "playwright-core": "cli.js"

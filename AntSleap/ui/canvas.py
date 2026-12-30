@@ -6,13 +6,22 @@ import copy
 import numpy as np
 import cv2
 
+from .part_appearance import structure_color
+try:
+    from AntSleap.core.part_instances import caption as contour_caption, category_of
+except ImportError:
+    from core.part_instances import caption as contour_caption, category_of
+
 class AnnotationCanvas(QWidget):
     # Signals
     image_loaded = Signal(str)
     polygon_completed = Signal(str, list) 
     history_checkpoint = Signal()
     history_cleared = Signal()
-    polygons_restored = Signal(object, object)
+    polygons_restored = Signal(object, object, str)
+    polygons_loaded = Signal()
+    contour_selected = Signal(str)
+    drawing_cancelled = Signal()
     magic_wand_clicked = Signal(float, float) 
     magic_box_completed = Signal(float, float, float, float)
     annotation_box_completed = Signal(float, float, float, float)
@@ -28,6 +37,7 @@ class AnnotationCanvas(QWidget):
         self.vlm_boxes = {}    # low-priority VLM draft boxes: part -> [x1, y1, x2, y2]
         self.shrink_loose_boxes = {} # part -> [x1, y1, x2, y2]
         self.part_display = {}
+        self.mask_colors = {}
         self.box_captions = {
             "manual": "[Manual]",
             "vlm": "[VLM]",
@@ -55,7 +65,9 @@ class AnnotationCanvas(QWidget):
         # Editing State
         self.hover_vertex = None # (part_name, index)
         self.is_dragging = False
-        self.edit_tolerance = 10 
+        self.adding_contour = False
+        self._vertex_changed = False
+        self.edit_tolerance = 10
         
         # Eraser State
         self.is_selecting = False
@@ -154,6 +166,7 @@ class AnnotationCanvas(QWidget):
 
     def set_polygons(self, polys):
         self.polygons = copy.deepcopy(polys)
+        self.polygons_loaded.emit()
         self.temp_points = []
         self.is_drawing = False
         self.hover_vertex = None
@@ -168,6 +181,10 @@ class AnnotationCanvas(QWidget):
             self.vlm_boxes = copy.deepcopy(vlm)
         if shrink is not None:
             self.shrink_loose_boxes = copy.deepcopy(shrink)
+        self.update()
+
+    def set_mask_colors(self, colors):
+        self.mask_colors = dict(colors)
         self.update()
 
     def set_part_display(self, mapping, legend_lines=None, box_captions=None):
@@ -247,7 +264,7 @@ class AnnotationCanvas(QWidget):
         return ((scr_x - self.offset.x()) / self.scale, (scr_y - self.offset.y()) / self.scale)
 
     def get_vertex_at(self, pos):
-        if self.is_drawing: return None 
+        if self.is_drawing or self.adding_contour: return None
         
         closest_dist = self.edit_tolerance
         found = None
@@ -262,7 +279,7 @@ class AnnotationCanvas(QWidget):
         return found
 
     def get_edge_at(self, pos):
-        if self.is_drawing: return None
+        if self.is_drawing or self.adding_contour: return None
         
         closest_dist = self.edit_tolerance
         found = None
@@ -317,8 +334,14 @@ class AnnotationCanvas(QWidget):
             
             painter.resetTransform()
             
+            # Draw the active outline last, including at coincident edges.
+            numbered = {category_of(k) for k in self.polygons if category_of(k) != k}
+            def label(key):
+                return contour_caption(key, numbered=category_of(key) in numbered)
+
             # Draw Finished Polygons
-            for part, points in self.polygons.items():
+            for part in sorted(self.polygons, key=lambda key: key == self.current_tool_part):
+                points = self.polygons[part]
                 if not points: continue
                 
                 screen_poly = QPolygonF()
@@ -328,23 +351,11 @@ class AnnotationCanvas(QWidget):
                 is_selected = (part == self.current_tool_part)
                 display = self.part_display.get(part) or {}
                 kind = str(display.get("kind") or "")
-                if kind == "conflict":
-                    fill_color = QColor(220, 60, 60, 55 if is_selected else 35)
-                    stroke_color = QColor(220, 50, 50)
-                    pen_style = Qt.SolidLine
-                elif kind == "draft":
-                    fill_color = QColor(255, 140, 40, 55 if is_selected else 30)
-                    stroke_color = QColor(255, 140, 40)
-                    pen_style = Qt.DashLine
-                elif kind == "confirmed":
-                    fill_color = QColor(0, 255, 0, 50) if is_selected else QColor(80, 160, 255, 28)
-                    stroke_color = QColor(0, 200, 0) if is_selected else QColor(70, 140, 230)
-                    pen_style = Qt.SolidLine
-                else:
-                    fill_color = QColor(0, 255, 0, 50) if is_selected else QColor(255, 255, 0, 30)
-                    stroke_color = QColor(0, 255, 0) if is_selected else QColor(255, 255, 0)
-                    pen_style = Qt.SolidLine
-                
+                stroke_color = structure_color(part, self.mask_colors)
+                fill_color = QColor(stroke_color)
+                fill_color.setAlpha(55 if is_selected else 32)
+                pen_style = {"draft": Qt.DashLine, "conflict": Qt.DotLine}.get(kind, Qt.SolidLine)
+
                 painter.setPen(Qt.NoPen)
                 painter.setBrush(fill_color)
                 painter.drawPolygon(screen_poly)
@@ -360,10 +371,10 @@ class AnnotationCanvas(QWidget):
 
                 if len(screen_poly) > 0:
                     painter.setPen(QColor(255, 255, 255))
-                    caption = str(part)
+                    caption = label(part)
                     extra = str(display.get("caption") or "")
                     if extra and (is_selected or len(self.polygons) <= 4):
-                        caption = f"{part} {extra}"
+                        caption = f"{caption} {extra}"
                     painter.drawText(screen_poly[0], caption)
             
             # Draw Manual Boxes (Green Dashed - User Ground Truth)
@@ -377,7 +388,7 @@ class AnnotationCanvas(QWidget):
                 painter.setPen(QPen(QColor(0, 255, 0), 2, Qt.DashLine)) # Green
                 painter.setBrush(Qt.NoBrush)
                 painter.drawRect(rect)
-                painter.drawText(tl + QPointF(5, 15), f"{part} {self.box_captions.get('manual', '[Manual]')}")
+                painter.drawText(tl + QPointF(5, 15), f"{label(part)} {self.box_captions.get('manual', '[Manual]')}")
 
             # Draw VLM Boxes (Magenta Dotted - first-mile draft)
             for part, box in self.vlm_boxes.items():
@@ -390,7 +401,7 @@ class AnnotationCanvas(QWidget):
                 painter.setPen(QPen(QColor(210, 90, 255), 2, Qt.DotLine))
                 painter.setBrush(Qt.NoBrush)
                 painter.drawRect(rect)
-                painter.drawText(tl + QPointF(5, -20), f"{part} {self.box_captions.get('vlm', '[VLM]')}")
+                painter.drawText(tl + QPointF(5, -20), f"{label(part)} {self.box_captions.get('vlm', '[VLM]')}")
 
             # Draw Auto Boxes (Orange Dashed - trained/external model prediction)
             for part, box in self.auto_boxes.items():
@@ -403,7 +414,7 @@ class AnnotationCanvas(QWidget):
                 painter.setPen(QPen(QColor(255, 165, 0), 2, Qt.DashDotLine)) # Orange
                 painter.setBrush(Qt.NoBrush)
                 painter.drawRect(rect)
-                painter.drawText(tl + QPointF(5, -5), f"{part} {self.box_captions.get('auto', '[Auto]')}")
+                painter.drawText(tl + QPointF(5, -5), f"{label(part)} {self.box_captions.get('auto', '[Auto]')}")
 
             # Draw Blink Shrink Start Boxes (Blue Dashed - trajectory start prompt)
             for part, box in self.shrink_loose_boxes.items():
@@ -416,7 +427,7 @@ class AnnotationCanvas(QWidget):
                 painter.setPen(QPen(QColor(80, 180, 255), 2, Qt.DashLine))
                 painter.setBrush(Qt.NoBrush)
                 painter.drawRect(rect)
-                painter.drawText(tl + QPointF(5, 30), f"{part} {self.box_captions.get('shrink', '[Shrink Start]')}")
+                painter.drawText(tl + QPointF(5, 30), f"{label(part)} {self.box_captions.get('shrink', '[Shrink Start]')}")
 
             # Draw Highlighted Vertex
             if self.hover_vertex:
@@ -434,7 +445,7 @@ class AnnotationCanvas(QWidget):
                 for pt in self.temp_points:
                     screen_poly.append(self.image_to_screen(pt[0], pt[1]))
                 
-                pen = QPen(QColor(0, 255, 255), 2, Qt.DashLine)
+                pen = QPen(structure_color(self.current_tool_part, self.mask_colors), 2, Qt.DashLine)
                 painter.setPen(pen)
                 painter.setBrush(Qt.NoBrush)
                 painter.drawPolyline(screen_poly)
@@ -480,8 +491,9 @@ class AnnotationCanvas(QWidget):
                 self.save_state()
                 part, idx = hit
                 if part in self.polygons:
+                    self.contour_selected.emit(part)
                     self.polygons[part].pop(idx)
-                    self.polygon_completed.emit(part, self.polygons[part])
+                    self.polygon_completed.emit(part, self.polygons[part] if len(self.polygons[part]) >= 3 else [])
                     self.hover_vertex = None 
                     self.update()
                 return 
@@ -511,7 +523,9 @@ class AnnotationCanvas(QWidget):
                     # Immediately start dragging this new point
                     self.is_dragging = True
                     self.hover_vertex = (part, idx)
+                    self._vertex_changed = True
                     self.current_tool_part = part
+                    self.contour_selected.emit(part)
                     self.update()
                     return
 
@@ -531,10 +545,12 @@ class AnnotationCanvas(QWidget):
 
             hit = self.get_vertex_at(event.position())
             if hit:
-                self.save_state()
+                self._vertex_changed = False
                 self.is_dragging = True
                 self.hover_vertex = hit
-                self.current_tool_part = hit[0] 
+                self.current_tool_part = hit[0]
+                self.contour_selected.emit(hit[0])
+                self.update()
                 return
 
             if self.original_pixmap and self.current_tool_part:
@@ -582,6 +598,9 @@ class AnnotationCanvas(QWidget):
             if self.original_pixmap:
                  img_x = max(0, min(img_x, self.original_pixmap.width()))
                  img_y = max(0, min(img_y, self.original_pixmap.height()))
+            if not self._vertex_changed:
+                self.save_state()
+                self._vertex_changed = True
             self.polygons[part][idx] = [img_x, img_y]
             self.update()
             return
@@ -626,8 +645,10 @@ class AnnotationCanvas(QWidget):
                     self.polygons[part] = new_points
                 
                 self.update()
-                for part in changed_parts:
-                    self.polygon_completed.emit(part, self.polygons[part])
+                # The first signal can reload the entire canvas.
+                changes = {part: self.polygons[part] for part in changed_parts}
+                for part, points in changes.items():
+                    self.polygon_completed.emit(part, points if len(points) >= 3 else [])
                 return
 
             if self.is_box_prompting:
@@ -667,7 +688,7 @@ class AnnotationCanvas(QWidget):
 
             if self.is_dragging:
                 self.is_dragging = False
-                if self.hover_vertex:
+                if self.hover_vertex and self._vertex_changed:
                     part, _ = self.hover_vertex
                     self.polygon_completed.emit(part, self.polygons[part])
 
@@ -686,6 +707,7 @@ class AnnotationCanvas(QWidget):
                 self.temp_points = []
                 self.is_drawing = False
                 self.update()
+            self.drawing_cancelled.emit()
         elif event.key() == Qt.Key_Backspace and self.is_drawing:
             if self.temp_points:
                 self.temp_points.pop()

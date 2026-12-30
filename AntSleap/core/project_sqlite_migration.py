@@ -4,6 +4,8 @@ import shutil
 import time
 from dataclasses import dataclass
 
+from .part_instances import expand_legacy_polygons, storage_metadata, storage_polygons
+from .training_truth import LABEL_PART_METADATA_FIELD
 from .project import (
     AUTO_BOX_REVIEW_DRAFT,
     AUTO_BOX_SOURCE_VLM,
@@ -269,21 +271,6 @@ def _polygon_from_points(points):
     return clean if len(clean) >= 3 else []
 
 
-def _polygons_from_legacy_value(value):
-    if not isinstance(value, list) or not value:
-        return []
-    if _looks_like_point(value[0]):
-        polygon = _polygon_from_points(value)
-        return [polygon] if polygon else []
-
-    polygons = []
-    for polygon_candidate in value:
-        polygon = _polygon_from_points(polygon_candidate)
-        if polygon:
-            polygons.append(polygon)
-    return polygons
-
-
 def _safe_float(value, default=0.0):
     try:
         return float(value)
@@ -336,6 +323,7 @@ def _project_settings_payload(project_data, source_json_path):
         "vlm_preannotation",
         "blink_context_roi_parents",
         "parent_box_aspect_ratios",
+        "mask_colors",
         "model_profiles",
         "cascade_routes",
     }
@@ -349,6 +337,7 @@ def _project_settings_payload(project_data, source_json_path):
         "vlm_preannotation": _sanitize_dict(project_data.get("vlm_preannotation", {})),
         "blink_context_roi_parents": _sanitize_dict(project_data.get("blink_context_roi_parents", {})),
         "parent_box_aspect_ratios": _sanitize_dict(project_data.get("parent_box_aspect_ratios", {})),
+        "mask_colors": _sanitize_dict(project_data.get("mask_colors", {})),
         "image_groups": _sanitize_dict(project_data.get("image_groups", {})),
         "model_profiles": _sanitize_dict(project_data.get("model_profiles", {})),
         "cascade_routes": _sanitize_dict(project_data.get("cascade_routes", {})),
@@ -616,34 +605,31 @@ def _collect_part_names(label_data):
     return part_names
 
 
-def _insert_label_parts(connection, label_id, label_data):
-    for part_name in _collect_part_names(label_data):
+def _insert_label_parts(connection, label_id, label_data, rows):
+    metadata = _sanitize_dict(label_data.get(LABEL_PART_METADATA_FIELD))
+    names = dict.fromkeys(_collect_part_names(label_data))
+    names.update(dict.fromkeys(rows))
+    for part_name in names:
+        record = storage_metadata(_sanitize_dict(metadata.get(part_name)), rows.get(part_name))
         connection.execute(
             """
-            INSERT OR IGNORE INTO label_parts (label_id, part_name)
-            VALUES (?, ?)
+            INSERT OR IGNORE INTO label_parts (label_id, part_name, metadata_json)
+            VALUES (?, ?, ?)
             """,
-            (label_id, part_name),
+            (label_id, part_name, json_text(record)),
         )
 
 
-def _insert_polygons(connection, label_id, label_data):
+def _insert_polygons(connection, label_id, rows):
     count = 0
-    parts = label_data.get("parts", {}) if isinstance(label_data, dict) else {}
-    if not isinstance(parts, dict):
-        return 0
-    for part_name, points in parts.items():
-        clean_part = str(part_name or "").strip()
-        if not clean_part:
-            continue
-        polygons = _polygons_from_legacy_value(points)
-        for polygon_index, polygon in enumerate(polygons):
+    for part_name, polygons in rows.items():
+        for polygon_index, (_, polygon) in enumerate(polygons):
             connection.execute(
                 """
                 INSERT INTO label_polygons (label_id, part_name, polygon_index, points_json, source)
                 VALUES (?, ?, ?, ?, ?)
                 """,
-                (label_id, clean_part, polygon_index, json_text(polygon), "legacy_json"),
+                (label_id, part_name, polygon_index, json_text(polygon), "legacy_json"),
             )
             count += 1
     return count
@@ -808,6 +794,7 @@ def _insert_labels(connection, image_paths, image_id_by_path, labels_by_path, pr
     for image_path in image_paths:
         label_data = labels_by_path.get(image_path, {})
         label_data = label_data if isinstance(label_data, dict) else {}
+        expand_legacy_polygons(label_data)
         image_id = image_id_by_path[image_path]
         descriptions = label_data.get("descriptions", {})
         description_sources = label_data.get("description_sources", {})
@@ -831,8 +818,9 @@ def _insert_labels(connection, image_paths, image_id_by_path, labels_by_path, pr
             ),
         )
         label_id = int(cursor.lastrowid)
-        _insert_label_parts(connection, label_id, label_data)
-        stats["polygon_count"] += _insert_polygons(connection, label_id, label_data)
+        rows = storage_polygons(label_data, _polygon_from_points)
+        _insert_label_parts(connection, label_id, label_data, rows)
+        stats["polygon_count"] += _insert_polygons(connection, label_id, rows)
         stats["manual_box_count"] += _insert_label_boxes(connection, label_id, label_data, "boxes", "manual")
         stats["shrink_loose_box_count"] += _insert_label_boxes(
             connection,

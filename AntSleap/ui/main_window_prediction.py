@@ -284,6 +284,9 @@ class MainWindowPredictionMixin:
                 self._refresh_current_canvas_boxes()
                 self._refresh_image_list_status_or_rebuild(self.current_image)
                 self._refresh_blink_refine_state()
+                advance = getattr(self, "advance_review_action", None)
+                if advance is not None and advance.isChecked():
+                    self._next_pending_image()
 
     def _start_external_batch_inference(self, image_paths):
         if getattr(self, "external_batch_inference_thread", None) is not None and self.external_batch_inference_thread.isRunning():

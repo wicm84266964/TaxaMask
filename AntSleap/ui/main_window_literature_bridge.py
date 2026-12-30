@@ -4,6 +4,9 @@ except ImportError:
     from ui.main_window_navigation_dependencies import *
 
 
+from .part_appearance import category_of
+
+
 class MainWindowLiteratureBridgeMixin:
     def on_genus_changed(self, txt):
         if self.current_image:
@@ -22,7 +25,7 @@ class MainWindowLiteratureBridgeMixin:
             if saved_description:
                 self.desc_box.setText(saved_description)
             else:
-                self.desc_box.setText(self.db.query_trait_description(self.genus_combo.currentText(), p))
+                self.desc_box.setText(self.db.query_trait_description(self.genus_combo.currentText(), category_of(p)))
 
     def _current_taxon_text(self):
         try:

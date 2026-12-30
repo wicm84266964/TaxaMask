@@ -8,7 +8,7 @@ import torch
 from torch.utils.data import Dataset
 
 from .projection import CoordinateMapper
-from .training_truth import resolve_part_training_trust
+from .part_instances import training_trajectories
 try:
     from .blink_training_strategy import (
         BLINK_STRATEGY_FULL_INSIDE_RANDOM,
@@ -110,45 +110,28 @@ class BlinkHeatmapDataset(Dataset):
         for image_path, label_data in label_items:
             if not isinstance(label_data, dict):
                 continue
-            if not resolve_part_training_trust(label_data, self.child_part).get("eligible"):
-                continue
-            trajectories = label_data.get("trajectories", {})
-            if not isinstance(trajectories, dict) or self.child_part not in trajectories:
-                continue
-            trajectory_payload = trajectories.get(self.child_part)
-            if isinstance(trajectory_payload, dict):
-                frames = trajectory_payload.get("frames", [])
-                parent_context = trajectory_payload.get("parent_context", {})
-            else:
-                frames = trajectory_payload
-                parent_context = {}
-            if not isinstance(frames, list) or not frames:
-                continue
-            if not isinstance(parent_context, dict):
-                parent_context = {}
-            sample_parent = str(parent_context.get("parent_part") or "").strip()
-            if self.parent_part and sample_parent != self.parent_part:
-                continue
-            parent_box = parent_context.get("parent_box")
-            if not isinstance(parent_box, (list, tuple)) or len(parent_box) != 4:
-                continue
-            final_frame = frames[-1] if isinstance(frames[-1], dict) else {}
-            child_box = final_frame.get("box")
-            if not isinstance(child_box, (list, tuple)) or len(child_box) != 4:
-                continue
-            absolute_image = image_path
-            if not os.path.isabs(str(absolute_image)):
-                absolute_image = os.path.join(project_dir, str(absolute_image))
-            if not self._is_allowed_image_path(image_path, absolute_image):
-                continue
-            self.samples.append(
-                {
-                    "image_path": os.path.normpath(absolute_image),
-                    "parent_box": list(parent_box),
-                    "trajectory": [frame for frame in frames if isinstance(frame, dict)],
-                    "child_box": list(child_box),
-                }
-            )
+            for key, frames, parent_context in training_trajectories(label_data, self.child_part, self.parent_part):
+                parent_box = parent_context.get("parent_box")
+                if not isinstance(parent_box, (list, tuple)) or len(parent_box) != 4:
+                    continue
+                final_frame = frames[-1] if isinstance(frames[-1], dict) else {}
+                child_box = final_frame.get("box")
+                if not isinstance(child_box, (list, tuple)) or len(child_box) != 4:
+                    continue
+                absolute_image = image_path
+                if not os.path.isabs(str(absolute_image)):
+                    absolute_image = os.path.join(project_dir, str(absolute_image))
+                if not self._is_allowed_image_path(image_path, absolute_image):
+                    continue
+                self.samples.append(
+                    {
+                        "image_path": os.path.normpath(absolute_image),
+                        "contour_key": key,
+                        "parent_box": list(parent_box),
+                        "trajectory": [frame for frame in frames if isinstance(frame, dict)],
+                        "child_box": list(child_box),
+                    }
+                )
 
     def __len__(self):
         return len(self.samples) * 10

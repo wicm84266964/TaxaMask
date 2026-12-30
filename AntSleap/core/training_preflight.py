@@ -4,7 +4,7 @@ import os
 
 from PIL import Image
 
-from .training_truth import resolve_part_training_trust
+from .part_instances import category_of, contour_decisions, training_record
 
 
 def sanitize_polygon(points):
@@ -128,8 +128,8 @@ def _count_part_coverage(samples, ordered_parts):
     counts = {part_name: 0 for part_name in (ordered_parts or [])}
     for _image_path, label_entry in list(samples or []):
         parts = label_entry.get("parts", {}) if isinstance(label_entry, dict) else {}
-        for part_name in counts.keys():
-            if part_name in parts and parts[part_name]:
+        for part_name in {category_of(k) for k, points in parts.items() if points}:
+            if part_name in counts:
                 counts[part_name] += 1
     return counts
 
@@ -186,11 +186,12 @@ def build_training_preflight(
         valid_parts = {}
         valid_boxes = {}
         skipped_untrusted_parts = []
+        decisions = contour_decisions(label_entry) if isinstance(label_entry, dict) else {}
         for part_name, points in (raw_parts or {}).items():
             clean_part_name = str(part_name).strip()
-            if clean_part_name not in taxonomy_set:
+            if category_of(clean_part_name) not in taxonomy_set:
                 continue
-            trust = resolve_part_training_trust(label_entry, clean_part_name)
+            trust = decisions[part_name]
             if not trust.get("eligible"):
                 detail = {
                     "image_path": str(image_path),
@@ -230,53 +231,16 @@ def build_training_preflight(
         if skipped_untrusted_parts:
             mixed_trust_images.append(str(image_path))
 
-        locator_valid_parts = {
-            part_name: points
-            for part_name, points in valid_parts.items()
-            if part_name in locator_scope_set
-        }
-        taxonomy_valid_parts = {
-            part_name: points
-            for part_name, points in valid_parts.items()
-            if part_name in taxonomy_set
-        }
-
-        if locator_valid_parts:
-            locator_samples.append(
-                (
-                    image_path,
-                    {
-                        "parts": dict(locator_valid_parts),
-                        "boxes": {
-                            part_name: valid_boxes[part_name]
-                            for part_name in locator_valid_parts.keys()
-                            if part_name in valid_boxes
-                        },
-                    },
-                )
-            )
+        locator_record = training_record(valid_parts, valid_boxes, locator_scope_set)
+        if locator_record["parts"]:
+            locator_samples.append((image_path, locator_record))
             exact_size_key = format_size_pair((int(width), int(height)))
             locator_exact_size_counts[exact_size_key] = locator_exact_size_counts.get(exact_size_key, 0) + 1
-
-        if taxonomy_valid_parts:
-            parts_samples.append(
-                (
-                    image_path,
-                    {
-                        "parts": dict(taxonomy_valid_parts),
-                        "boxes": {
-                            part_name: valid_boxes[part_name]
-                            for part_name in taxonomy_valid_parts.keys()
-                            if part_name in valid_boxes
-                        },
-                    },
-                )
-            )
-
-        for part_name in locator_valid_parts.keys():
-            locator_part_counts[part_name] = locator_part_counts.get(part_name, 0) + 1
-        for part_name in taxonomy_valid_parts.keys():
-            parts_part_counts[part_name] = parts_part_counts.get(part_name, 0) + 1
+            for name in {category_of(k) for k in locator_record["parts"]}:
+                locator_part_counts[name] += 1
+        parts_samples.append((image_path, {"parts": valid_parts, "boxes": valid_boxes}))
+        for name in {category_of(k) for k in valid_parts}:
+            parts_part_counts[name] += 1
 
     selected_locator_size = None
     if locator_exact_size_counts:

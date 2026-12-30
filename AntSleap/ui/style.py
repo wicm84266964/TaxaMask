@@ -28,6 +28,14 @@ THEME_DARK: Final[str] = "dark"
 THEME_LIGHT: Final[str] = "light"
 THEME_CLASSIC_DARK: Final[str] = "classic_dark"
 
+# Temporarily expose only the native black/gold Dashboard theme. Uncomment
+# entries here to restore the selector and the corresponding embed styles.
+ENABLED_THEMES: Final[dict[str, str]] = {
+    # THEME_DARK: "Dark Mode (Deep Space Neon)",
+    THEME_CLASSIC_DARK: "Dark Mode (Classic)",
+    # THEME_LIGHT: "Light Mode",
+}
+
 NEON_BLUE: Final[str] = "#6F8FB8"
 NEON_BLUE_HOVER: Final[str] = "#89A7CC"
 NEON_PURPLE: Final[str] = "#75849D"
@@ -58,6 +66,12 @@ def normalize_theme(theme: str | None = "dark") -> str:
     if clean == THEME_CLASSIC_DARK:
         return THEME_CLASSIC_DARK
     return THEME_DARK
+
+
+def application_theme(theme: str | None = None) -> str:
+    """Resolve a preference without changing the palette helpers used by Classic."""
+    key = normalize_theme(theme or THEME_CLASSIC_DARK)
+    return key if key in ENABLED_THEMES else THEME_CLASSIC_DARK
 
 
 class ThemeConfig(TypedDict):
@@ -1199,8 +1213,8 @@ SCI_THEME = get_theme_stylesheet("dark")
 LIGHT_THEME = get_theme_stylesheet("light")
 
 
-def apply_theme_to_app(theme: str = "dark") -> None:
-    theme = normalize_theme(theme)
+def apply_theme_to_app(theme: str = THEME_CLASSIC_DARK) -> None:
+    theme = application_theme(theme)
     app = QApplication.instance()
     if not isinstance(app, QApplication):
         return

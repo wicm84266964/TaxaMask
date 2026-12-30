@@ -6,7 +6,7 @@ import torch
 from torch.utils.data import Dataset
 import random
 from .projection import CoordinateMapper
-from .training_truth import resolve_part_training_trust
+from .part_instances import training_trajectories
 try:
     from .blink_training_strategy import (
         BLINK_STRATEGY_FULL_INSIDE_RANDOM,
@@ -115,24 +115,7 @@ class BlinkTrajectoryDataset(Dataset):
         for rel_img_path, label_data in label_items:
             if not isinstance(label_data, dict):
                 continue
-            if not resolve_part_training_trust(label_data, self.part_name).get("eligible"):
-                continue
-            trajectories = label_data.get("trajectories", {})
-            if self.part_name in trajectories:
-                traj_payload = trajectories[self.part_name]
-                parent_context = {}
-                if isinstance(traj_payload, dict):
-                    traj_list = traj_payload.get("frames", [])
-                    parent_context = traj_payload.get("parent_context", {}) if isinstance(traj_payload.get("parent_context", {}), dict) else {}
-                else:
-                    traj_list = traj_payload
-
-                if not isinstance(traj_list, list) or len(traj_list) < 1:
-                    continue
-
-                sample_parent_part = str(parent_context.get("parent_part") or "").strip() or None
-                if self.parent_part and sample_parent_part != self.parent_part:
-                    continue
+            for key, traj_list, parent_context in training_trajectories(label_data, self.part_name, self.parent_part):
                 # 原始大图的绝对路径
                 abs_img_path = (
                     os.path.normpath(rel_img_path)
@@ -146,6 +129,7 @@ class BlinkTrajectoryDataset(Dataset):
                 # 我们可以在 __getitem__ 中随机抽取轨迹中的某一帧
                 self.samples.append({
                     "image_path": abs_img_path,
+                    "contour_key": key,
                     "trajectory": traj_list,
                     "parent_context": parent_context,
                 })

@@ -1274,6 +1274,21 @@ class MainWindowImageNavigationMixin:
             parent = parent.parentWidget()
         return False
 
+    def _next_pending_image(self):
+        count = self.file_list.count()
+        row = self.file_list.currentRow()
+        for step in range(1, count + 1):
+            item = self.file_list.item((row + step) % count)
+            path = item.data(Qt.UserRole)
+            if not path or path == self.current_image or item.isHidden():
+                continue
+            if self._classify_image_status(path).get("screen") == SCREEN_PENDING:
+                self.file_list.setCurrentItem(item)
+                self.file_list.scrollToItem(item, QAbstractItemView.PositionAtCenter)
+                return True
+        self.log(tr("No more pending images in this list.", self.current_lang))
+        return False
+
     def _select_adjacent_image(self, direction):
         if not hasattr(self, "file_list"):
             return False

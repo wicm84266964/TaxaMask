@@ -9,6 +9,7 @@ from ..core.instance_project import decode_mask, encode_mask
 
 
 class InstanceCanvas(AnnotationCanvas):
+    drawing_changed = Signal()
     selected = Signal(str)
     geometry_ready = Signal(object)
     prompt_ready = Signal(object)
@@ -59,9 +60,14 @@ class InstanceCanvas(AnnotationCanvas):
         self.tool = tool
         self.cancel_gesture()
 
+    def has_unfinished_geometry(self):
+        return (bool(self.vertices) or self.start is not None or
+                self.brush_mask is not None or self.vertex_index is not None)
+
     def cancel_gesture(self):
         self.start = self.end = self.brush_mask = self.edit_polygon = self.vertex_index = None
         self.vertices = []
+        self.drawing_changed.emit()
         self.update()
 
     def _point(self, event):
@@ -110,7 +116,7 @@ class InstanceCanvas(AnnotationCanvas):
         painter.end()
 
     def mousePressEvent(self, event):
-        if self.original_pixmap is None:
+        if self.original_pixmap is None or self.original_pixmap.isNull():
             return
         if event.button() == Qt.MiddleButton:
             self._pan = event.position()
@@ -159,6 +165,7 @@ class InstanceCanvas(AnnotationCanvas):
                 self._dab(p)
         else:
             self.start = self.end = p
+        self.drawing_changed.emit()
         self.update()
 
     def _dab(self, p):
@@ -198,10 +205,14 @@ class InstanceCanvas(AnnotationCanvas):
                 x2, y2 = self.end
                 box = [min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)]
                 if box[2] > box[0] and box[3] > box[1]:
+                    self.start = self.end = None
                     (self.prompt_ready if self.tool == "sam_box" else self.geometry_ready).emit({"box": box})
             if self.brush_mask is not None:
-                self.geometry_ready.emit({"mask": encode_mask(self.brush_mask), "replace": True})
+                mask = encode_mask(self.brush_mask)
+                self.brush_mask = None
+                self.geometry_ready.emit({"mask": mask, "replace": True})
             if self.vertex_index is not None:
+                self.vertex_index = None
                 self.geometry_ready.emit({"polygon": self.edit_polygon, "replace": True})
         except ValueError as exc:
             self.geometry_ready.emit({"error": str(exc)})

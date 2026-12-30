@@ -6,7 +6,7 @@ import sys
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal, QThread, QProcess, QUrl, QTimer, QEvent
+from PySide6.QtCore import Qt, Signal, QThread, QProcess, QUrl, QTimer, QEvent, QSignalBlocker
 from PySide6.QtGui import QDesktopServices, QShortcut, QKeySequence, QFont
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QPushButton,
     QListWidget, QListWidgetItem, QComboBox, QLabel, QLineEdit, QFileDialog, QMessageBox,
@@ -43,6 +43,8 @@ class InstanceWorkbench(QWidget):
         self.candidate = None
         self.cancel_event = threading.Event()
         self.replace_existing = False
+        self._drawing_status = False
+        self._redraw_rejected = False
         self.prompt_points = []
         self.prompt_labels = []
         default_sam = Path(__file__).parent / "weights" / "sam_b.pt"
@@ -337,6 +339,7 @@ class InstanceWorkbench(QWidget):
             apply_semantic_button_style(button, BUTTON_ROLE_COMMIT, "padding: 6px 10px;")
         apply_semantic_button_style(self.selection_actions[-1], BUTTON_ROLE_DESTRUCTIVE, "padding: 6px 10px;")
         self.set_theme(_resolve_widget_theme(self, "classic_dark"))
+        self.canvas.drawing_changed.connect(self._sync_review_actions)
         for key, fn in [("Ctrl+Z", lambda: self.history(False)), ("Ctrl+Shift+Z", lambda: self.history(True)),
                         ("Delete", lambda: self.batch("delete")), ("B", lambda: self.tool.setCurrentIndex(1)),
                         ("V", lambda: self.tool.setCurrentIndex(0))]:
@@ -399,6 +402,9 @@ class InstanceWorkbench(QWidget):
         return self.project
 
     def can_close(self):
+        if self.canvas.has_unfinished_geometry():
+            self.status.setText("请先完成绘制或按 Esc 取消，再切换项目。")
+            return False
         if self.busy or self.process is not None:
             QMessageBox.information(self, "任务运行中", "请等待后台任务结束，或先取消训练。")
             return False
@@ -425,6 +431,8 @@ class InstanceWorkbench(QWidget):
         if isinstance(stored_sam, dict) and set(stored_sam) == {"model", "device"}:
             self.sam_options = stored_sam
         self.image_id = ""
+        self.canvas.active_id = ""
+        self.redraw.setChecked(False)
         self.canvas.load_image("")
         self.canvas.objects = []
         self.clear_candidate()
@@ -482,6 +490,20 @@ class InstanceWorkbench(QWidget):
             self.log.appendPlainText(f"已导入 {count} 个候选实例。")
             self.refresh()
 
+    def _sync_review_actions(self):
+        drawing = self.canvas.has_unfinished_geometry()
+        for button in self.review_actions:
+            button.setEnabled(bool(self.image_id and not drawing and not self.candidate))
+        for widget in (self.search, self.image_filter, self.images, self.object_filter):
+            widget.setEnabled(not drawing)
+        was_drawing = self._drawing_status
+        self._drawing_status = drawing
+        if drawing:
+            self._redraw_rejected = False
+            self.status.setText("绘制中，请完成绘制或按 Esc 取消。")
+        elif self.image_id and was_drawing and not self._redraw_rejected:
+            self.refresh_objects()
+
     def refresh_images(self, *_):
         self.images.blockSignals(True)
         self.images.clear()
@@ -499,6 +521,18 @@ class InstanceWorkbench(QWidget):
                 if im["id"] == self.image_id:
                     self.images.setCurrentItem(item)
         self.images.blockSignals(False)
+        if self.images.currentRow() < 0:
+            if self.images.count():
+                self.images.setCurrentRow(0)
+            elif self.image_id or self.canvas.original_pixmap is not None:
+                self.image_id = ""
+                self.canvas.active_id = ""
+                self.canvas.cancel_gesture()
+                self.canvas.load_image("")
+                self.canvas.set_objects([], {})
+                self.image_bar.set_path("")
+                self.redraw.setChecked(False)
+                self.clear_candidate()
 
     def refresh(self):
         if not self.project:
@@ -519,7 +553,15 @@ class InstanceWorkbench(QWidget):
     def select_image(self, item):
         if item is None or not self.project:
             return
+        if self.canvas.has_unfinished_geometry() and self.image_id:
+            with QSignalBlocker(self.images):
+                for row in range(self.images.count()):
+                    if self.images.item(row).data(Qt.UserRole) == self.image_id:
+                        self.images.setCurrentRow(row)
+                        break
+            return
         self.image_id = item.data(Qt.UserRole)
+        self.redraw.setChecked(False)
         record = self.project.get("images", self.image_id)
         self.canvas.load_image(str(self.project.image_path(record)))
         self.image_bar.set_path(record["name"])
@@ -532,7 +574,7 @@ class InstanceWorkbench(QWidget):
         self.instances.blockSignals(True)
         self.instances.clear()
         for button in self.review_actions:
-            button.setEnabled(bool(self.project and self.image_id))
+            button.setEnabled(bool(self.project and self.image_id and not self.canvas.has_unfinished_geometry() and not self.candidate))
         if not self.project or not self.image_id:
             self.instances.blockSignals(False)
             self._update_selection()
@@ -540,6 +582,7 @@ class InstanceWorkbench(QWidget):
                 self.status.setText(f"{self.project.name} · 请导入或选择图片")
             return
         records = self.project.records("instances", self.image_id)
+        visible = []
         names = {c["id"]: c["name"] for c in self.project.records("categories")}
         for n, r in enumerate(records, 1):
             choice = self.object_filter.currentText()
@@ -550,11 +593,16 @@ class InstanceWorkbench(QWidget):
             item = QListWidgetItem(f"#{n} {names.get(r.get('category_id'), '未鉴定')} · {'已确认' if r['review'] == 'confirmed' else '待确认'}")
             item.setData(Qt.UserRole, r["id"])
             self.instances.addItem(item)
+            visible.append(r)
             if r["id"] == self.canvas.active_id:
                 self.instances.setCurrentItem(item)
+        if self.instances.currentItem() is None and self.canvas.active_id:
+            self.canvas.active_id = ""
+            self.redraw.setChecked(False)
+            self.prompt_points, self.prompt_labels = [], []
         self.instances.blockSignals(False)
         self._update_selection()
-        self.canvas.set_objects(records, names)
+        self.canvas.set_objects(visible, names)
         image = self.project.get("images", self.image_id)
         state = {"unreviewed": "未开始", "in_progress": "待完整检查", "complete": "已完整检查", "confirmed_empty": "确认无目标", "excluded": "暂不训练"}[image["review"]]
         self.status.setText(f"{self.project.name} · 个体 {len(records)} · 已确认 {sum(self.project.trusted(r) for r in records)} · 整图：{state} · 已保存")
@@ -586,9 +634,18 @@ class InstanceWorkbench(QWidget):
         key = self.canvas.active_id if replace else None
         if replace and not key:
             raise ValueError("请先选择要修改的个体")
-        category_id = project.get("instances", key).get("category_id") if key else self.categories.currentData()
+        target = project.get("instances", key) if key else None
+        if target and mask is None and target.get("mask"):
+            self._redraw_rejected = True
+            self.status.setText("该个体已有掩码。请用轮廓、画笔或 SAM 重描，原掩码已保留。")
+            return
+        category_id = target.get("category_id") if target else self.categories.currentData()
         key = project.put_instance(self.image_id, category_id, payload.get("box"), mask=mask, key=key)
         self.canvas.active_id = key
+        # Keep the current image while the first annotation changes its review state.
+        if self.image_filter.currentData() and self.image_filter.currentData() != project.get("images", self.image_id)["review"]:
+            with QSignalBlocker(self.image_filter):
+                self.image_filter.setCurrentIndex(0)
         self.refresh()
 
     def add_category(self):
@@ -654,10 +711,17 @@ class InstanceWorkbench(QWidget):
             self.refresh()
 
     def review(self, status):
+        if self.canvas.has_unfinished_geometry() or self.candidate:
+            self._sync_review_actions()
+            return
+        if not self.image_id:
+            return
         self.require_project().review_image(self.image_id, status)
         self.refresh()
 
     def history(self, redo):
+        if self.canvas.has_unfinished_geometry():
+            return
         project = self.require_project()
         (project.redo if redo else project.undo)()
         self.clear_candidate()
@@ -666,6 +730,8 @@ class InstanceWorkbench(QWidget):
         self.refresh()
 
     def navigate(self, step):
+        if self.canvas.has_unfinished_geometry():
+            return
         index = self.images.currentRow() + step
         if 0 <= index < self.images.count():
             self.images.setCurrentRow(index)
@@ -835,7 +901,7 @@ class InstanceWorkbench(QWidget):
     def preview_candidate(self):
         from ..core.instance_project import mask_box
         context, items = self.candidate
-        display = self.project.records("instances", self.image_id)
+        display = [item for item in self.canvas.objects if not str(item["id"]).startswith("candidate_")]
         for n, item in enumerate(items):
             if item.get("task") == "classify":
                 continue
@@ -844,6 +910,7 @@ class InstanceWorkbench(QWidget):
         self.candidate_label.setText(f"{len(items)} 个候选，采用后仍需人工确认")
         self.status.setText("请检查候选，取消会保留原标注")
         self.candidate_panel.show()
+        self._sync_review_actions()
 
     def clear_candidate(self):
         self.candidate = None

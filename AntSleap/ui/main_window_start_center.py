@@ -177,6 +177,8 @@ class MainWindowStartCenterMixin:
         agent_layout.addWidget(header)
 
         agent_layout.addWidget(self.agent_panel, 1)
+        from .agent_float import AgentFloat
+        self.agent_float = AgentFloat(self, agent_layout)
         outer_layout.addWidget(agent_area, 1)
 
         workflow_rail_scroll = QScrollArea()
@@ -525,6 +527,7 @@ class MainWindowStartCenterMixin:
                 button.setText(tr(str(key), self.current_lang))
         if hasattr(self, "agent_panel"):
             self.agent_panel.set_language(self.current_lang)
+            self.agent_float.translate()
             self.agent_panel.update_runtime_status(
                 model_status=tr("Local task cards", self.current_lang),
                 workflow=self._agent_current_workflow_label(),

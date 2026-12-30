@@ -3,6 +3,7 @@ from torch.utils.data import Dataset
 from PIL import Image, ImageDraw
 import numpy as np
 import random
+from .part_instances import group_contours
 import torchvision.transforms.functional as TF
 
 
@@ -98,23 +99,30 @@ class TwoStageDataset(
             wh_targets = np.zeros((num_parts, 2), dtype=np.float32) # (N, 2)
             valid_parts_mask = np.zeros((num_parts,), dtype=np.float32)
             
+            # The locator has one ROI per class. Cover the union of all
+            # confirmed instances without adding model output channels.
+            groups = group_contours(k for k in parts if parts[k])
             for i, part_name in enumerate(self.taxonomy):
-                if part_name in parts and parts[part_name]:
+                if part_name in groups:
                     valid_parts_mask[i] = 1.0
-                    points = parts[part_name]
+                    keys = [k for keys in groups[part_name].values() for k in keys]
+                    points = [xy for k in keys for xy in parts[k]]
                     xs = [p[0] for p in points]
                     ys = [p[1] for p in points]
                     cx = sum(xs) / len(xs)
                     cy = sum(ys) / len(ys)
                     
+                    if len(keys) > 1:
+                        cx = (min(xs) + max(xs)) / 2
+                        cy = (min(ys) + max(ys)) / 2
                     # Map center to resize coords
                     cx_r = int(cx * scale + pad_w)
                     cy_r = int(cy * scale + pad_h)
                     
                     # Calculate WH
                     # PRIORITY: Use explicit manual box if available (Better Ground Truth)
-                    if part_name in boxes and boxes[part_name]:
-                        bx1, by1, bx2, by2 = boxes[part_name]
+                    if len(keys) == 1 and boxes.get(keys[0]):
+                        bx1, by1, bx2, by2 = boxes[keys[0]]
                         # Map box to resized coords
                         bx1_r = bx1 * scale + pad_w
                         bx2_r = bx2 * scale + pad_w
@@ -153,15 +161,16 @@ class TwoStageDataset(
             # --- STAGE 2: SAM FINE-TUNING ---
             
             # 1. Find Center for Cropping
-            target_part = None 
-            available_parts = [p for p in self.taxonomy if p in parts and parts[p]]
-            
+            groups = group_contours(k for k in parts if parts[k])
+            available_parts = [p for p in self.taxonomy if p in groups]
             if not available_parts:
                 return torch.zeros((3, 1024, 1024)), torch.zeros(4), torch.zeros((1, 256, 256))
 
-            target_part_name = random.choice(available_parts)
-            target_points = parts[target_part_name]
-            
+            # Sample one instance. Draw its fragments separately to avoid
+            # filling the background or a foreground occluder between them.
+            instances = list(groups[random.choice(available_parts)].values())
+            keys = random.choice(instances) if len(instances) > 1 else instances[0]
+            target_points = [pt for key in keys for pt in parts[key]]
             xs = [p[0] for p in target_points]
             ys = [p[1] for p in target_points]
             center_x = sum(xs) / len(xs)
@@ -186,15 +195,14 @@ class TwoStageDataset(
             scale_y = self.mask_size[1] / crop_img.height
             
             local_points = []
-            for (x, y) in target_points:
-                lx = (x - left) * scale_x
-                ly = (y - top) * scale_y
-                local_points.append((lx, ly))
-            
             mask_img = Image.new('L', self.mask_size, 0)
-            if len(local_points) > 2:
-                ImageDraw.Draw(mask_img).polygon(local_points, outline=1, fill=1)
-            
+            draw = ImageDraw.Draw(mask_img)
+            for key in keys:
+                polygon = [((x - left) * scale_x, (y - top) * scale_y) for x, y in parts[key]]
+                if len(polygon) > 2:
+                    draw.polygon(polygon, outline=1, fill=1)
+                    local_points.extend(polygon)
+
             mask_tensor = torch.from_numpy(np.array(mask_img, dtype=np.uint8)).unsqueeze(0).float()
 
             # 4. Generate Box Prompt

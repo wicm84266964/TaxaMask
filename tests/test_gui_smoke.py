@@ -1789,7 +1789,7 @@ console.log(JSON.stringify({chinese, english, text, textWrites}));
             window.verify_current_action.trigger()
             self.app.processEvents()
             self.assertTrue(resolve_part_training_trust(window._label_entry_for_image(images[0]), "Eye")["eligible"])
-            self.assertEqual(window.file_list.currentItem().data(Qt.UserRole), images[1])
+            self.assertTrue(Path(window.file_list.currentItem().data(Qt.UserRole)).samefile(images[1]))
             self.assertFalse(resolve_part_training_trust(window._label_entry_for_image(images[1]), "Eye")["eligible"])
         finally:
             window.hide()

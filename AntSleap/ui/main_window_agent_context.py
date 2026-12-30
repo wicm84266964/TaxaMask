@@ -382,19 +382,13 @@ class MainWindowAgentContextMixin:
             workbench = getattr(self, "instance_workbench", None)
             if workbench is not None and workbench.project is not None:
                 payload = workbench.get_agent_context()
+            else:
+                payload = {"source_workbench": "species_instances", "project_type": "species_instances_2d"}
         if not payload:
             payload = self._collect_image_workbench_agent_context()
         payload = self._compact_agent_context(payload)
-        if source_widget is getattr(self, "tif_workbench", None) and hasattr(self.tif_workbench, "prepare_for_agent_panel"):
-            self.tif_workbench.prepare_for_agent_panel()
-        active_kind = getattr(self, "active_project_kind", "start")
-        if active_kind in {"image", "tif", "instances"}:
-            self.last_workbench_kind = active_kind
-        self.active_project_kind = "start"
-        self._apply_project_mode_tabs()
-        if active_kind == "instances" and callable(getattr(self, "create_menus", None)):
-            self.create_menus()
-        self._update_start_center_texts()
+        if source_widget is not None and source_widget is not self.start_center_widget:
+            self.agent_float.open_chat()
         if hasattr(self, "agent_panel"):
             if picture is not None:
                 payload["_agent_visual"] = picture
@@ -405,7 +399,7 @@ class MainWindowAgentContextMixin:
                 project=str(payload.get("project_path") or self._agent_current_project_label()),
                 state=tr("Idle", self.current_lang),
             )
-            if not self.agent_panel.is_running():
+            if not self.agent_panel.is_running() or self.agent_panel.running_state() == "error":
                 self.agent_panel.start_dashboard()
 
     def return_to_start_center_with_context(self):

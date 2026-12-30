@@ -568,6 +568,108 @@ class GuiSmokeTests(unittest.TestCase):
         finally:
             window.deleteLater()
 
+    def test_mask_swatch_changes_only_appearance(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QColor
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QColorDialog
+        window = self._make_window()
+        try:
+            window.enter_image_workflow()
+            window.show()
+            self.app.processEvents()
+            tree = window.part_list
+            item = tree.currentItem()
+            name = window._part_item_name(item)
+            index = tree.currentIndex()
+            pos = tree.itemDelegate().swatch_rect(tree, index).center()
+            self.assertIs(tree.itemAt(pos), item)
+            window.canvas.temp_points = [[1, 1], [10, 10]]
+            with patch.object(QColorDialog, "getColor", return_value=QColor("#ff1034")) as pick:
+                QTest.mouseClick(tree.viewport(), Qt.LeftButton, pos=pos)
+                pick.assert_called_once()
+            self.assertEqual(window.canvas.mask_colors, {name: "#ff1034"})
+            self.assertEqual(item.icon(0).pixmap(16).toImage().pixelColor(8, 8).name(), "#ff1034")
+            self.assertTrue(window.project_save_pending)
+            with patch.object(QColorDialog, "getColor", return_value=QColor()):
+                QTest.mouseClick(tree.viewport(), Qt.LeftButton, pos=pos)
+            self.assertEqual(window.canvas.mask_colors, {name: "#ff1034"})
+            window._apply_mask_color(name, None)
+            self.assertEqual(window.canvas.mask_colors, {})
+            self.assertEqual(window.canvas.temp_points, [[1, 1], [10, 10]])
+        finally:
+            window.hide()
+            window.deleteLater()
+
+    def test_floating_agent_keeps_workbench_and_live_panel(self):
+        window = self._make_window()
+        try:
+            floating = window.agent_float
+            panel = window.agent_panel
+            home = panel.parentWidget()
+            calls = []
+            panel.start_dashboard = lambda: calls.append("start")
+            panel.stop_dashboard = lambda: calls.append("stop")
+            panel.browser_mode = False
+            panel._send_context_prompt = lambda prompt: calls.append("context")
+            self.assertFalse(floating.action.isEnabled())
+            window.enter_image_workflow()
+            self.assertTrue(floating.action.isEnabled())
+            floating.launcher.click()
+            self.assertEqual(calls, ["start"])
+            self.assertIs(window.tabs.currentWidget(), window.workbench_widget)
+            self.assertIs(panel.parentWidget(), floating)
+            self.assertTrue(floating.isVisible())
+            panel.is_running = lambda: True
+            panel._set_running_state("running")
+            floating.context.click()
+            self.assertEqual(calls, ["start", "context"])
+            self.assertEqual(panel._context["source_workbench"], "labeling")
+            expanded = floating.size()
+            floating.fold.click()
+            self.assertLess(floating.height(), 100)
+            self.assertTrue(floating.takeover.isEnabled())
+            with patch.object(panel, "_dashboard_json_request", return_value={"mode": "takeover"}) as api:
+                floating.takeover.click()
+                api.assert_called_once_with("/api/computer/control", {"action": "takeover"})
+            floating.action.trigger()
+            self.assertEqual(floating.size(), expanded)
+            floating.close()
+            self.assertIs(panel.parentWidget(), home)
+            self.assertEqual(calls, ["start", "context"])
+            window.btn_agent_from_workbench.click()
+            self.assertIs(panel.parentWidget(), floating)
+            self.assertEqual(window.active_project_kind, "image")
+            floating.fold.click()
+            window._show_start_center()
+            self.assertFalse(floating.isVisible())
+            self.assertIs(panel.parentWidget(), home)
+            self.assertEqual(calls, ["start", "context", "context"])
+        finally:
+            window.agent_float.close()
+            window.deleteLater()
+
+    def test_floating_agent_follows_material_tab_and_preserves_tif_view(self):
+        window = self._make_window()
+        try:
+            window.agent_panel.start_dashboard = lambda: None
+            window.open_pdf_evidence_tools()
+            window.open_agent_from_context()
+            self.assertIs(window.tabs.currentWidget(), window.pdf_widget)
+            self.assertTrue(window.agent_float.isVisible())
+            window.tabs.setCurrentWidget(window.start_center_widget)
+            self.assertFalse(window.agent_float.isVisible())
+            window.tif_workflow_enabled = True
+            window.enter_tif_workflow()
+            with patch.object(window.tif_workbench, "prepare_for_agent_panel") as reset:
+                window.open_agent_from_context()
+                reset.assert_not_called()
+            self.assertIs(window.tabs.currentWidget(), window.tif_workbench)
+            self.assertTrue(window.agent_float.isVisible())
+        finally:
+            window.agent_float.close()
+            window.deleteLater()
+
     def test_agent_takeover_shortcut_works_outside_chat(self):
         window = self._make_window()
         try:
@@ -616,12 +718,8 @@ class GuiSmokeTests(unittest.TestCase):
             window.agent_panel.set_theme("light")
             css = window.agent_panel._web_embed_style_source()
             script = window.agent_panel._web_bootstrap_source()
-            self.assertIn("color-scheme: light", css)
-            self.assertIn(".settings-field-row select", css)
-            self.assertIn(".settings-field-stack textarea", css)
-            self.assertIn("reasoning-effort-control", css)
-            self.assertIn("settings-default-scope-picker", css)
-            self.assertIn("taxamask-embed-light", script)
+            self.assertEqual(css, "")
+            self.assertIn('const taxamaskTheme = "native"', script)
             self.assertIn("colorScheme", script)
             self.assertNotIn(".taxamask-embed * {", css)
             self.assertIsNotNone(window.agent_panel.findChild(main_module.QWidget, "taxamaskAgentStack"))
@@ -1288,24 +1386,27 @@ console.log(JSON.stringify({chinese, english, text, textWrites}));
     def test_agent_panel_embed_style_defers_to_dashboard_composer(self):
         window = self._make_window()
         try:
+            # SmokeConfigManager simulates a previous Deep Space Neon installation.
+            self.assertEqual(window.config.get("theme"), "dark")
+            self.assertEqual(window.current_theme, "classic_dark")
+            window.change_theme("light")
+            self.assertEqual(window.config.get("theme"), "dark")
+            self.assertEqual(window.current_theme, "classic_dark")
+            self.assertEqual(window.agent_panel._embed_theme_name(), "native")
+            self.assertIs(window.agent_float.panel, window.agent_panel)
             script = window.agent_panel._web_bootstrap_source()
 
             self.assertIn('classList.add("taxamask-embed")', script)
-            self.assertIn("radial-gradient", script)
-            self.assertIn("rgba(180, 193, 214, 0.055", script)
-            self.assertIn(".sidebar,", script)
-            self.assertIn(".preview", script)
-            self.assertIn(".responsive-navigation", script)
-            self.assertIn(".responsive-scrim", script)
-            self.assertIn(".taxamask-embed .transcript", script)
-            self.assertIn(".taxamask-embed .composer-shell", script)
-            self.assertIn(".taxamask-embed #prompt-input", script)
+            self.assertIn('const taxamaskEmbedCss = ""', script)
+            self.assertNotIn("radial-gradient", script)
+            self.assertNotIn(".taxamask-embed .composer-shell", script)
             self.assertNotIn("#15191d", script)
             self.assertNotIn("min-height: 74px", script)
         finally:
             window.deleteLater()
 
-    def test_agent_panel_embed_style_switches_to_light_theme(self):
+    @patch.dict("AntSleap.ui.style.ENABLED_THEMES", {"light": "Light Mode"})
+    def test_agent_panel_light_styles_if_reenabled(self):
         window = self._make_window()
         try:
             window.agent_panel.set_theme("light")
@@ -1357,7 +1458,8 @@ console.log(JSON.stringify({chinese, english, text, textWrites}));
         finally:
             window.deleteLater()
 
-    def test_agent_panel_embed_long_transcript_controls_follow_dark_theme(self):
+    @patch.dict("AntSleap.ui.style.ENABLED_THEMES", {"dark": "Dark Mode (Deep Space Neon)"})
+    def test_agent_panel_neon_styles_if_reenabled(self):
         window = self._make_window()
         try:
             window.agent_panel.set_theme("dark")
@@ -1635,6 +1737,103 @@ console.log(JSON.stringify({chinese, english, text, textWrites}));
             self.assertIn("Workspace contains an invalid JSON file", warning)
             self.assertIn("old_backup.json", warning)
         finally:
+            window.deleteLater()
+
+    def test_review_action_tracks_the_active_page_and_advances_only_when_enabled(self):
+        from PIL import Image
+        from AntSleap.core.training_truth import resolve_part_training_trust
+        from PySide6.QtCore import Qt
+
+        window = self._make_window()
+        try:
+            window.refresh_model_list = lambda: None
+            window.ensure_sam_preloaded = lambda: None
+            window.ensure_2d_stl_models_preloaded = lambda: None
+            window.enter_image_workflow()
+            project = window.project
+            project.create_project("review", self.project_dir)
+            project.project_data.update(taxonomy=["Head", "Eye"], locator_scope=["Head"])
+            images = [str(self.project_dir / name) for name in ("a.png", "b.png")]
+            for path, color in zip(images, ("green", "blue")):
+                Image.new("RGB", (100, 80), color).save(path)
+            project.add_images(images, save=False)
+            project.set_cascade_route({"parent": "Head", "child": "Eye", "enabled": True}, save=False)
+            for path in images:
+                project.update_label(path, "Head", [[0, 1], [2, 64], [70, 45]], box=[0, 0, 90, 67], save=False)
+                for key, x in (("Eye", 5), ("Eye::2.1", 40), ("Eye::2.2", 58)):
+                    project.update_label(path, key, [[x, 10], [x+6, 17], [x+3, 30]], save=False,
+                                         training_source="blink_expert", training_review_status="draft",
+                                         training_accepted_via="")
+            project.save_project()
+            window.current_image = images[0]
+            window.refresh_ui()
+            window.show()
+            self.app.processEvents()
+            window._select_part_in_tree("Eye")
+            for index, key in enumerate(("Eye", "Eye::2.1", "Eye::2.2")):
+                window.instance_combo.setCurrentIndex(index)
+                context = window._current_blink_context()
+                self.assertEqual(context["selected_part"], key)
+                self.assertEqual(context["child_part"], "Eye")
+                self.assertTrue(context["route_entry"])
+            window.tif_workflow_enabled = True
+            for switch in (window.open_pdf_evidence_tools, window._show_start_center, window.enter_tif_workflow):
+                switch()
+                self.assertFalse(window.verify_current_action.isEnabled())
+                window._verify_visible_image()
+                self.assertFalse(resolve_part_training_trust(window._label_entry_for_image(images[0]), "Eye")["eligible"])
+            window.enter_image_workflow()
+            self.assertTrue(window.verify_current_action.isEnabled())
+            self.assertFalse(window.advance_review_action.isChecked())
+            window.advance_review_action.setChecked(True)
+            window.verify_current_action.trigger()
+            self.app.processEvents()
+            self.assertTrue(resolve_part_training_trust(window._label_entry_for_image(images[0]), "Eye")["eligible"])
+            self.assertTrue(Path(window.file_list.currentItem().data(Qt.UserRole)).samefile(images[1]))
+            self.assertFalse(resolve_part_training_trust(window._label_entry_for_image(images[1]), "Eye")["eligible"])
+        finally:
+            window.hide()
+            window.deleteLater()
+
+    def test_parent_masks_and_visibility_on_the_workbench(self):
+        from PIL import Image
+        window = self._make_window()
+        try:
+            window.ensure_sam_preloaded = lambda: None
+            window.ensure_2d_stl_models_preloaded = lambda: None
+            window.enter_image_workflow()
+            project = window.project
+            project.create_project("hierarchy", self.project_dir)
+            project.project_data.update(taxonomy=["Head", "Eye", "Mandible", "Abdomen"], locator_scope=["Head", "Abdomen"])
+            path = str(self.project_dir / "head.png")
+            Image.new("RGB", (100, 80), "green").save(path)
+            project.add_images([path], save=False)
+            for child in ("Eye", "Mandible"):
+                project.set_cascade_route({"parent": "Head", "child": child, "enabled": False}, save=False)
+            project.update_label(path, "Head", [[2, 3], [2, 64], [70, 45]], save=False)
+            project.update_label(path, "Mandible", [[5, 63], [30, 76], [28, 55]], save=False)
+            window.current_image = path
+            window.refresh_model_list = lambda: None
+            window.refresh_ui()
+            for child in ("Eye", "Mandible"):
+                window._select_part_in_tree(child)
+                context = window._current_blink_context()
+                self.assertEqual(window._part_tree_parent_for(child), "Head")
+                self.assertEqual(context["parent_part"], "Head")
+                self.assertEqual(list(context["parent_box"]), [2, 3, 70, 64])
+                self.assertEqual(context["parent_box_source"], "polygon")
+            self.assertFalse(project.get_boxes(path))
+            self.assertEqual(project.get_labels(path)["Mandible"][1], [30, 76])
+            window._select_part_in_tree("Abdomen")
+            combo = window.visibility_combo
+            combo.setCurrentIndex(combo.findData("not_visible"))
+            self.assertEqual(project.get_part_visibility(path, "Abdomen"), "not_visible")
+            window._select_part_in_tree("Head")
+            self.assertEqual(combo.currentData(), "unassessed")
+            window._select_part_in_tree("Abdomen")
+            self.assertEqual(combo.currentData(), "not_visible")
+        finally:
+            window.hide()
             window.deleteLater()
 
     def test_start_center_entry_is_navigation_only(self):

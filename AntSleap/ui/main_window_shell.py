@@ -11,6 +11,7 @@ except ImportError:
 
 
 from .workbench_controls import ImageBar, ToolLayout, WorkbenchHeading
+from .style import application_theme
 
 
 class MainWindowShellMixin:
@@ -29,9 +30,8 @@ class MainWindowShellMixin:
         self.resize(self.startup_size)
         self.config = config_factory()
         self.current_lang = self.config.get("language", "en")
-        self.current_theme = normalize_theme(self.config.get("theme", "classic_dark"))
-        if self.config.get("theme", "classic_dark") != self.current_theme:
-            self.config.set("theme", self.current_theme)
+        # Keep a temporarily disabled preference intact across unrelated saves.
+        self.current_theme = application_theme(self.config.get("theme"))
         self.tif_workflow_enabled = _env_flag_enabled(EXPERIMENTAL_TIF_WORKFLOW_ENV)
         self.project = project_factory()
         self.project.set_known_relocated_roots(self.config.get("known_relocated_roots", []))
@@ -338,11 +338,13 @@ class MainWindowShellMixin:
         self.workbench_splitter.addWidget(center_panel)
 
         from PySide6.QtGui import QKeySequence, QShortcut
-        self.shortcut_undo = QShortcut(QKeySequence("Ctrl+Z"), self)
+        self.shortcut_undo = QShortcut(QKeySequence("Ctrl+Z"), self.workbench_widget)
         self.shortcut_undo.activated.connect(self.canvas.undo)
-        self.shortcut_redo = QShortcut(QKeySequence("Ctrl+Y"), self)
+        self.shortcut_redo = QShortcut(QKeySequence("Ctrl+Y"), self.workbench_widget)
         self.shortcut_redo.activated.connect(self.canvas.redo)
-        self.shortcut_save = QShortcut(QKeySequence.StandardKey.Save, self)
+        self.shortcut_save = QShortcut(QKeySequence.StandardKey.Save, self.workbench_widget)
+        for shortcut in (self.shortcut_undo, self.shortcut_redo, self.shortcut_save):
+            shortcut.setContext(Qt.WidgetWithChildrenShortcut)
         self.shortcut_save.activated.connect(lambda: self._flush_pending_project_save(force=True))
 
         self.workbench_inspector_tabs = QTabWidget()
@@ -384,7 +386,11 @@ class MainWindowShellMixin:
         self.label_structures = QLabel()
         self.label_structures.setObjectName("HeaderLabel")
         metadata_layout.addWidget(self.label_structures)
-        self.part_list = QTreeWidget()
+        from .part_appearance import StructureTree
+        self.part_list = StructureTree()
+        self.part_list.color_requested.connect(self._choose_mask_color)
+        self.part_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.part_list.customContextMenuRequested.connect(self._mask_color_menu)
         self.part_list.setObjectName("workbenchPartTree")
         self.part_list.setHeaderHidden(True)
         self.part_list.setRootIsDecorated(True)
@@ -394,6 +400,7 @@ class MainWindowShellMixin:
         self.part_list.setMaximumHeight(300)
         self.part_list.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         metadata_layout.addWidget(self.part_list, 1)
+        self._setup_instance_controls(metadata_layout)
         self.blink_context_status_label = QLabel()
         self.blink_context_status_label.setObjectName("mutedLabel")
         self.blink_context_status_label.setWordWrap(True)

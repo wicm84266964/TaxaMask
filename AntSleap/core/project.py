@@ -4,11 +4,16 @@ import copy
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import time
 from PIL import Image, ImageDraw
 
+from .part_instances import (
+    annotation_keys, category_of, contour_decisions, contour_key, expand_legacy_polygons,
+    group_contours, identity, instance_keys, next_key, outline_keys,
+)
 from .taxonomy_defaults import (
     DEFAULT_LOCATOR_SCOPE,
     DEFAULT_PROJECT_TAXONOMY,
@@ -42,6 +47,7 @@ from .path_identity import canonical_path, path_identity
 from .safe_io import AdvisoryFileLock, _fsync_directory
 from .training_truth import (
     LABEL_PART_METADATA_FIELD,
+    VISIBILITY_FIELD, VISIBILITY_STATES, IGNORED_VISIBILITY, part_visibility, recorded_visibility,
     TRAINING_ACCEPT_MANUAL_EDIT,
     TRAINING_ACCEPT_SELECTED_AI,
     TRAINING_REVIEW_CONFIRMED,
@@ -126,6 +132,7 @@ class ProjectManager:
             },
             "blink_context_roi_parents": {},
             "parent_box_aspect_ratios": dict(DEFAULT_PARENT_BOX_ASPECT_RATIOS),
+            "mask_colors": {},
             "model_profiles": {},
             "cascade_routes": {
                 "version": PROJECT_ROUTE_MANIFEST_VERSION,
@@ -888,7 +895,7 @@ class ProjectManager:
         if not isinstance(label_data, dict):
             label_data = self._default_label_entry()
 
-        label_data.setdefault("parts", {})
+        expand_legacy_polygons(label_data)
         label_data.setdefault("status", "unlabeled")
         label_data.setdefault("descriptions", {})
         label_data.setdefault("description_sources", {})
@@ -1342,6 +1349,7 @@ class ProjectManager:
             },
             "blink_context_roi_parents": {},
             "parent_box_aspect_ratios": dict(DEFAULT_PARENT_BOX_ASPECT_RATIOS),
+            "mask_colors": {},
             "model_profiles": {},
             "cascade_routes": {
                 "version": PROJECT_ROUTE_MANIFEST_VERSION,
@@ -1551,6 +1559,12 @@ class ProjectManager:
             loaded_taxonomy = list(DEFAULT_PROJECT_TAXONOMY)
 
         self.project_data["taxonomy"] = sanitize_taxonomy(loaded_taxonomy, fallback=DEFAULT_PROJECT_TAXONOMY)
+        colors = loaded_data.get("mask_colors")
+        if isinstance(colors, dict):
+            self.project_data["mask_colors"] = {
+                name: color.lower() for name, color in colors.items()
+                if name in self.project_data["taxonomy"] and self._valid_mask_color(color)
+            }
 
         if "locator_scope" in loaded_data:
             self.project_data["locator_scope"] = sanitize_locator_scope(
@@ -1744,6 +1758,7 @@ class ProjectManager:
             "vlm_preannotation": self.get_vlm_preannotation_settings(),
             "blink_context_roi_parents": self.get_blink_context_roi_parents(),
             "parent_box_aspect_ratios": self.get_parent_box_aspect_ratios(),
+            "mask_colors": dict(self.project_data.get("mask_colors", {})),
             "model_profiles": self.get_model_profiles(),
             "cascade_routes": self.get_cascade_routes(),
             "images": [],
@@ -2630,6 +2645,12 @@ class ProjectManager:
         Optionally stores the source bounding box [x1,y1,x2,y2].
         """
         image_path = self._image_data_key(image_path)
+        raw_part_name = str(part_name or "").strip()
+        category, instance, fragment = identity(raw_part_name)
+        try:
+            part_name = contour_key(category, instance, fragment)
+        except ValueError:
+            return
         # Auto-Repair: Ensure entry exists
         if image_path not in self.project_data["labels"]:
              self.project_data["labels"][image_path] = self._default_label_entry()
@@ -3000,7 +3021,7 @@ class ProjectManager:
             trajectories = entry.get("trajectories", {})
             if not isinstance(trajectories, dict):
                 continue
-            for child_part, payload in trajectories.items():
+            for contour, payload in trajectories.items():
                 if not isinstance(payload, dict):
                     continue
                 frames = payload.get("frames", [])
@@ -3009,8 +3030,8 @@ class ProjectManager:
                 parent_context = payload.get("parent_context", {})
                 if not isinstance(parent_context, dict):
                     parent_context = {}
-                parent_part = str(parent_context.get("parent_part") or "").strip() or "Unknown parent"
-                child_part = str(child_part or "").strip() or "Unknown child"
+                parent_part = category_of(str(parent_context.get("parent_part") or "").strip()) or "Unknown parent"
+                child_part = category_of(str(contour or "").strip()) or "Unknown child"
                 key = (parent_part, child_part)
                 item = summaries.setdefault(
                     key,
@@ -3023,7 +3044,6 @@ class ProjectManager:
                         "images": [],
                     },
                 )
-                item["image_count"] += 1
                 item["frame_count"] += len(frames)
                 source = str(parent_context.get("source") or "").strip() or "unknown"
                 item["sources"].add(source)
@@ -3031,6 +3051,7 @@ class ProjectManager:
                     {
                         "image_path": image_path,
                         "frame_count": len(frames),
+                        "contour_key": contour,
                         "source": source,
                         "parent_box": parent_context.get("parent_box"),
                     }
@@ -3038,6 +3059,7 @@ class ProjectManager:
         result = []
         for item in summaries.values():
             clean = dict(item)
+            clean["image_count"] = len({row["image_path"] for row in item["images"]})
             clean["sources"] = sorted(clean.get("sources", []))
             clean["images"] = sorted(clean.get("images", []), key=lambda value: str(value.get("image_path", "")))
             result.append(clean)
@@ -3054,17 +3076,22 @@ class ProjectManager:
             if not isinstance(entry, dict):
                 continue
             trajectories = entry.get("trajectories", {})
-            if not isinstance(trajectories, dict) or clean_child not in trajectories:
+            if not isinstance(trajectories, dict):
                 continue
-            payload = trajectories.get(clean_child)
-            parent_context = payload.get("parent_context", {}) if isinstance(payload, dict) else {}
-            if not isinstance(parent_context, dict):
-                parent_context = {}
-            stored_parent = str(parent_context.get("parent_part") or "").strip() or "Unknown parent"
-            if clean_parent and stored_parent != clean_parent:
+            matching = []
+            for key, payload in trajectories.items():
+                if category_of(key) != clean_child:
+                    continue
+                context = payload.get("parent_context") if isinstance(payload, dict) else None
+                raw_parent = context.get("parent_part") if isinstance(context, dict) else None
+                stored_parent = category_of(str(raw_parent or "").strip()) or "Unknown parent"
+                if not clean_parent or stored_parent == clean_parent:
+                    matching.append(key)
+            if not matching:
                 continue
-            del trajectories[clean_child]
-            removed += 1
+            for key in matching:
+                del trajectories[key]
+            removed += len(matching)
             changed_images.append(image_path)
             if not trajectories:
                 entry.pop("trajectories", None)
@@ -3076,49 +3103,35 @@ class ProjectManager:
             self.save_project()
         return removed
 
+    def _delete_contours(self, image_path, keys, save):
+        entry = self.project_data["labels"].get(image_path)
+        if not entry or not keys:
+            return
+        for key in keys:
+            for field in ("parts", "descriptions", "description_sources", "boxes", "box_meta",
+                          "auto_boxes", "auto_box_meta", "trajectories", "shrink_loose_boxes"):
+                entry.get(field, {}).pop(key, None)
+            remove_part_training_truth(entry, key)
+        if not entry.get("parts"):
+            entry["status"] = "unlabeled"
+        self._append_label_journal_entry(image_path, "delete_label")
+        self._mark_sqlite_image_dirty(image_path)
+        if save:
+            self.save_project()
+
     def delete_label(self, image_path, part_name, save=True):
-        """
-        Completely removes a label and all its associated data (boxes, descriptions, etc.)
-        """
-        image_path = self._image_data_key(image_path)
-        if image_path in self.project_data["labels"]:
-            entry = self.project_data["labels"][image_path]
-            
-            # Remove Polygon
-            if "parts" in entry and part_name in entry["parts"]:
-                del entry["parts"][part_name]
-            
-            # Remove Description
-            if "descriptions" in entry and part_name in entry["descriptions"]:
-                del entry["descriptions"][part_name]
-            if "description_sources" in entry and part_name in entry["description_sources"]:
-                del entry["description_sources"][part_name]
-                
-            # Remove Manual Box
-            if "boxes" in entry and part_name in entry["boxes"]:
-                del entry["boxes"][part_name]
-                
-            # Remove Auto Box
-            if "auto_boxes" in entry and part_name in entry["auto_boxes"]:
-                del entry["auto_boxes"][part_name]
+        """Remove just the selected contour, retaining any other fragments."""
+        category, instance, fragment = identity(str(part_name or "").strip())
+        key = contour_key(category, instance, fragment)
+        self._delete_contours(self._image_data_key(image_path), [key], save)
 
-            if "auto_box_meta" in entry and part_name in entry["auto_box_meta"]:
-                del entry["auto_box_meta"][part_name]
-
-            remove_part_training_truth(entry, part_name)
-
-            # Remove Blink Trajectory
-            if "trajectories" in entry and part_name in entry["trajectories"]:
-                del entry["trajectories"][part_name]
-
-            # Remove Blink loose shrink box
-            if "shrink_loose_boxes" in entry and part_name in entry["shrink_loose_boxes"]:
-                del entry["shrink_loose_boxes"][part_name]
-            
-            self._append_label_journal_entry(image_path, "delete_label")
-            self._mark_sqlite_image_dirty(image_path)
-            if save:
-                self.save_project()
+    def delete_part_instance(self, image_path, selected, save=True):
+        """Remove all fragments of one instance as one journal operation."""
+        path = self._image_data_key(image_path)
+        entry = self.project_data["labels"].get(path, {})
+        keys = instance_keys(annotation_keys(entry), selected)
+        self._delete_contours(path, keys, save)
+        return len(keys)
 
     def set_genus(self, image_path, genus, save=True):
         self.set_taxon(image_path, genus, save=save)
@@ -3138,6 +3151,65 @@ class ProjectManager:
             self._mark_sqlite_image_dirty(image_path)
             if save:
                 self.save_project()
+
+    def next_contour_key(self, image_path, selected, *, fragment=False):
+        entry = self.project_data["labels"].get(self._image_data_key(image_path), {})
+        return next_key(outline_keys(entry), selected, fragment=fragment)
+
+    def add_part_instance(self, image_path, category, points, *, instance=None, fragment=1, **options):
+        """Append without replacing another contour. Return the stable editing key."""
+        if category not in self.project_data["taxonomy"]:
+            raise ValueError("unknown_part_category")
+        entry = self.project_data["labels"].get(self._image_data_key(image_path), {})
+        if instance is None:
+            instance = identity(self.next_contour_key(image_path, category))[1]
+        key = contour_key(category, instance, fragment)
+        if key in outline_keys(entry):
+            raise ValueError("contour_already_exists")
+        from .training_preflight import sanitize_polygon
+        cleaned = sanitize_polygon(points)
+        if not cleaned:
+            raise ValueError("invalid_instance_polygon")
+        self.update_label(image_path, key, cleaned, **options)
+        return key
+
+    def get_part_visibility(self, image_path, part_name):
+        entry = self.project_data["labels"].get(self._image_data_key(image_path), {})
+        return part_visibility(entry, part_name)
+
+    def set_part_visibility(self, image_path, part_name, state, save=True):
+        category = category_of(part_name)
+        path = self._image_data_key(image_path)
+        if category not in self.project_data["taxonomy"] or state not in VISIBILITY_STATES:
+            raise ValueError("invalid_part_visibility")
+        if path not in self.project_data["images"]:
+            raise ValueError("unknown_project_image")
+        if self.get_part_visibility(path, category) == state:
+            return False
+        entry = self.project_data["labels"].setdefault(path, self._default_label_entry())
+        metadata = entry.setdefault(LABEL_PART_METADATA_FIELD, {})
+        item = metadata.setdefault(category, {})
+        if state == "unassessed":
+            item.pop(VISIBILITY_FIELD, None)
+            if not item:
+                metadata.pop(category, None)
+            if not metadata:
+                entry.pop(LABEL_PART_METADATA_FIELD, None)
+        else:
+            item[VISIBILITY_FIELD] = state
+        self._append_label_journal_entry(path, "set_part_visibility")
+        self._mark_sqlite_image_dirty(path)
+        if save:
+            self.save_project()
+        return True
+
+    def get_part_instances(self, image_path, category):
+        """Group the stored contours by stable instance and fragment IDs."""
+        parts = self.get_labels(image_path)
+        return {
+            i: {identity(key)[2]: parts[key] for key in keys}
+            for i, keys in group_contours(parts).get(category, {}).items()
+        }
 
     def get_labels(self, image_path):
         image_path = self._image_data_key(image_path)
@@ -3241,6 +3313,31 @@ class ProjectManager:
             }
         )
 
+    @staticmethod
+    def _valid_mask_color(color):
+        return isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color) is not None
+
+    def set_mask_color(self, key, color, save=True):
+        """One display override per project category. None restores the palette."""
+        name = category_of(key)
+        if name not in self.project_data["taxonomy"]:
+            return False
+        if color is not None:
+            if not self._valid_mask_color(color):
+                raise ValueError("Expected an RGB color in #RRGGBB format")
+            color = color.lower()
+        colors = self.project_data.setdefault("mask_colors", {})
+        if colors.get(name) == color:
+            return False
+        if color is None:
+            colors.pop(name)
+        else:
+            colors[name] = color
+        self._mark_sqlite_project_dirty()
+        if save:
+            self.save_project()
+        return True
+
     def rename_taxonomy_part(self, old_part_name, new_part_name, save=True):
         """Renames a taxonomy part and migrates labels, drafts, boxes, and routes."""
         old_part = str(old_part_name or "").strip()
@@ -3260,6 +3357,9 @@ class ProjectManager:
         raw_parent_map = dict(raw_parent_map) if isinstance(raw_parent_map, dict) else {}
 
         self.project_data["taxonomy"] = [new_part if part == old_part else part for part in taxonomy]
+        colors = self.project_data.get("mask_colors", {})
+        if old_part in colors:
+            colors[new_part] = colors.pop(old_part)
         self.project_data["locator_scope"] = [
             new_part if part == old_part else part
             for part in self.project_data.get("locator_scope", [])
@@ -3288,7 +3388,10 @@ class ProjectManager:
         self.project_data["blink_context_roi_parents"] = self._sanitize_blink_context_roi_parents(renamed_parent_map)
 
         for entry in self.project_data.get("labels", {}).values():
-            self._rename_label_part_key(entry, old_part, new_part)
+            for key in annotation_keys(entry) | {old_part}:
+                category, instance, fragment = identity(key)
+                if category == old_part:
+                    self._rename_label_part_key(entry, key, contour_key(new_part, instance, fragment))
 
         self._rename_part_in_routes(old_part, new_part)
         self._sync_active_model_profile_from_project_fields()
@@ -3303,6 +3406,7 @@ class ProjectManager:
         """Removes a part from taxonomy and deletes all associated labels."""
         if part_name in self.project_data["taxonomy"]:
             self.project_data["taxonomy"].remove(part_name)
+            self.project_data.get("mask_colors", {}).pop(part_name, None)
             self.project_data["locator_scope"] = sanitize_locator_scope(
                 self.project_data.get("locator_scope", []),
                 self.project_data["taxonomy"],
@@ -3311,7 +3415,12 @@ class ProjectManager:
             
             # Remove labels for this part in all images
             for img_path in self.project_data["labels"]:
-                self.delete_label(img_path, part_name, save=False)
+                keys = annotation_keys(self.project_data["labels"][img_path])
+                metadata = self.project_data["labels"][img_path].get(LABEL_PART_METADATA_FIELD, {})
+                metadata.get(part_name, {}).pop(VISIBILITY_FIELD, None)
+                if not metadata.get(part_name):
+                    metadata.pop(part_name, None)
+                self._delete_contours(img_path, [k for k in keys if category_of(k) == part_name], False)
 
             parent_map = self.get_blink_context_roi_parents()
             self.project_data["blink_context_roi_parents"] = {
@@ -3516,6 +3625,7 @@ class ProjectManager:
             labels[image_path] = self._default_label_entry()
         else:
             labels[image_path] = copy.deepcopy(entry)
+            expand_legacy_polygons(labels[image_path])
         restored = labels[image_path]
         if restored.get("parts"):
             restored["status"] = "labeled"
@@ -3560,6 +3670,7 @@ class ProjectManager:
             decision = resolve_part_training_trust(labels, part)
             if (
                 decision.get("state") == "draft"
+                and part_visibility(labels, part) not in IGNORED_VISIBILITY
                 and decision.get("source") in AI_TRAINING_TRUTH_SOURCES
                 and parts.get(part)
             ):
@@ -3645,7 +3756,49 @@ class ProjectManager:
             self.save_project()
         return confirmed_count
 
-    def export_coco(self, output_dir, progress_callback=None):
+    def _export_visibility(self, output_dir):
+        # Preserve explicit non-observations without creating empty training images.
+        rows, names, used_stems = [], {}, set()
+        for path in self.project_data["images"]:
+            names[path] = self._export_image_name(path, used_stems)
+            entry = self.project_data["labels"].get(self._image_data_key(path), {})
+            states = recorded_visibility(entry)
+            if states:
+                rows.append({"image": names[path], "visibility": states})
+        if rows:
+            with open(os.path.join(output_dir, "visibility.json"), "w", encoding="utf-8") as handle:
+                json.dump(rows, handle, ensure_ascii=False, indent=2)
+        return names
+
+    def _export_contours(self, image_path, review_scope):
+        if review_scope not in {"confirmed", "draft", "all"}:
+            raise ValueError("invalid_review_scope")
+        entry = self.project_data["labels"].get(self._image_data_key(image_path), {})
+        decisions = contour_decisions(entry)
+        parts, states = {}, {}
+        for key, points in (entry.get("parts") or {}).items():
+            if category_of(key) not in self.project_data["taxonomy"] or not points or len(points) < 3:
+                continue
+            decision = decisions[key]
+            if review_scope == "confirmed" and not decision["eligible"]:
+                continue
+            if review_scope == "draft" and decision["state"] != "draft":
+                continue
+            parts[key] = points
+            states[key] = decision["state"]
+        return parts, states
+
+    @staticmethod
+    def _export_image_name(image_path, used_stems):
+        stem, ext = os.path.splitext(os.path.basename(image_path))
+        name, index = stem, 1
+        while name.casefold() in used_stems:
+            index += 1
+            name = f"{stem}_{index}"
+        used_stems.add(name.casefold())
+        return name + ext
+
+    def export_coco(self, output_dir, progress_callback=None, *, review_scope="confirmed"):
         if not os.path.exists(output_dir):
             os.makedirs(output_dir)
         
@@ -3653,6 +3806,7 @@ class ProjectManager:
         if not os.path.exists(images_dir):
             os.makedirs(images_dir)
             
+        image_names = self._export_visibility(output_dir)
         coco_data = {
             "info": {"description": self.project_data["name"], "year": 2024, "version": "1.0"},
             "licenses": [],
@@ -3678,45 +3832,40 @@ class ProjectManager:
             if progress_callback:
                 progress_callback(index - 1, total, os.path.basename(img_path))
             if not os.path.exists(img_path): continue
-            fname = os.path.basename(img_path)
+            parts, states = self._export_contours(img_path, review_scope)
+            if not parts:
+                continue
+            with Image.open(img_path) as pim:
+                w, h = pim.size
+            fname = image_names[img_path]
             shutil.copy(img_path, os.path.join(images_dir, fname))
-            
-            try:
-                with Image.open(img_path) as pim:
-                    w, h = pim.size
-            except:
-                w, h = 0, 0
-                
             coco_data["images"].append({"id": img_id, "file_name": fname, "width": w, "height": h})
             
-            parts = self.get_labels(img_path)
             manual_boxes = self.get_boxes(img_path)
 
-            for part_name, points in parts.items():
-                if part_name not in cat_map: continue
-                flat_points = [coord for pt in points for coord in pt]
-                
-                # Priority: Use manual box if available, else derive from points
-                if part_name in manual_boxes:
-                    bx1, by1, bx2, by2 = manual_boxes[part_name]
-                    bbox = [bx1, by1, bx2 - bx1, by2 - by1] # [x, y, w, h]
-                else:
-                    xs, ys = [p[0] for p in points], [p[1] for p in points]
-                    if not xs or not ys: continue
-                    min_x, max_x = min(xs), max(xs)
-                    min_y, max_y = min(ys), max(ys)
-                    bbox = [min_x, min_y, max_x - min_x, max_y - min_y] 
-                
-                coco_data["annotations"].append({
-                    "id": ann_id,
-                    "image_id": img_id,
-                    "category_id": cat_map[part_name],
-                    "segmentation": [flat_points],
-                    "area": bbox[2] * bbox[3], 
-                    "bbox": bbox,
-                    "iscrowd": 0
-                })
-                ann_id += 1
+            for category, instances in group_contours(parts).items():
+                if category not in cat_map:
+                    continue
+                for instance, keys in instances.items():
+                    polygons = [parts[key] for key in keys if len(parts[key]) >= 3]
+                    if not polygons:
+                        continue
+                    coords = [point for poly in polygons for point in poly]
+                    xs, ys = zip(*coords)
+                    box = manual_boxes.get(keys[0]) if len(keys) == 1 else None
+                    x1, y1, x2, y2 = box or (min(xs), min(ys), max(xs), max(ys))
+                    area = sum(abs(sum(x * v - y * u for (x, y), (u, v) in
+                                       zip(poly, poly[1:] + poly[:1]))) / 2 for poly in polygons)
+                    coco_data["annotations"].append({
+                        "id": ann_id, "image_id": img_id, "category_id": cat_map[category],
+                        "instance_id": instance,
+                        "fragment_ids": [identity(key)[2] for key in keys],
+                        "review_status": states[keys[0]] if len({states[k] for k in keys}) == 1 else "mixed",
+                        "fragment_reviews": [states[key] for key in keys],
+                        "segmentation": [[value for point in poly for value in point] for poly in polygons],
+                        "area": area, "bbox": [x1, y1, x2 - x1, y2 - y1], "iscrowd": 0,
+                    })
+                    ann_id += 1
             img_id += 1
             count += 1
 
@@ -3727,17 +3876,14 @@ class ProjectManager:
             json.dump(coco_data, f, indent=4, ensure_ascii=False)
         return count
 
-    def export_yolo(self, output_dir, progress_callback=None):
-        """
-        Export in YOLOv8-segmentation format.
-        Structure: <class_id> <x1_norm> <y1_norm> ... <xn_norm> <yn_norm>
-        Note: YOLO-seg uses the polygon points directly, but we'll ensure 
-        the data reflects the latest manual/auto labels.
-        """
+    def export_yolo(self, output_dir, progress_callback=None, *, review_scope="confirmed"):
+        """YOLO-seg has one polygon per row. Preserve grouping in instances.json."""
+        rows = []
         if not os.path.exists(output_dir):
             os.makedirs(output_dir)
         
         images_dir = os.path.join(output_dir, "images")
+        image_names = self._export_visibility(output_dir)
         labels_dir = os.path.join(output_dir, "labels")
         os.makedirs(images_dir, exist_ok=True)
         os.makedirs(labels_dir, exist_ok=True)
@@ -3753,25 +3899,23 @@ class ProjectManager:
                 progress_callback(index - 1, total, os.path.basename(img_path))
             if not os.path.exists(img_path): continue
             
-            # Copy Image
-            fname = os.path.basename(img_path)
+            parts, states = self._export_contours(img_path, review_scope)
+            if not parts:
+                continue
+            with Image.open(img_path) as pim:
+                w, h = pim.size
+            fname = image_names[img_path]
             shutil.copy(img_path, os.path.join(images_dir, fname))
-            
-            # Create Label File
             label_fname = os.path.splitext(fname)[0] + ".txt"
-            
-            try:
-                with Image.open(img_path) as pim:
-                    w, h = pim.size
-            except: continue
-            
-            parts = self.get_labels(img_path)
-            if not parts: continue
-            
-            with open(os.path.join(labels_dir, label_fname), 'w') as f:
-                for part_name, points in parts.items():
-                    if part_name not in cat_map: continue
-                    class_id = cat_map[part_name]
+            with open(os.path.join(labels_dir, label_fname), 'w', encoding="utf-8") as f:
+                for row, (part_name, points) in enumerate(parts.items(), 1):
+                    category, instance, fragment = identity(part_name)
+                    rows.append({
+                        "image": fname, "label_file": label_fname, "line": row,
+                        "category": category, "instance_id": instance,
+                        "fragment_id": fragment, "review_status": states[part_name],
+                    })
+                    class_id = cat_map[category]
                     
                     # YOLO-seg needs normalized coordinates [0, 1]
                     norm_points = []
@@ -3787,6 +3931,8 @@ class ProjectManager:
         if progress_callback:
             progress_callback(total, total, "dataset.yaml")
             
+        with open(os.path.join(output_dir, "instances.json"), "w", encoding="utf-8") as f:
+            json.dump(rows, f, ensure_ascii=False, indent=2)
         # Create dataset.yaml
         yaml_content = (
             f"path: {json.dumps(os.path.abspath(output_dir), ensure_ascii=False)}\n"
@@ -3802,7 +3948,7 @@ class ProjectManager:
             
         return count
 
-    def export_multimodal_dataset(self, output_dir, crop_size=512, global_size=1024, progress_callback=None):
+    def export_multimodal_dataset(self, output_dir, crop_size=512, global_size=1024, progress_callback=None, *, review_scope="confirmed"):
         if not os.path.exists(output_dir):
             os.makedirs(output_dir)
         
@@ -3811,14 +3957,14 @@ class ProjectManager:
         os.makedirs(crops_dir, exist_ok=True)
         os.makedirs(global_dir, exist_ok=True)
         
+        image_names = self._export_visibility(output_dir)
         jsonl_path = os.path.join(output_dir, "multimodal_dataset.jsonl")
         
         count = 0
-        processed_globals = set() # Avoid re-processing same global image multiple times
         label_items = [
             (img_path, data)
             for img_path, data in self.project_data["labels"].items()
-            if isinstance(data, dict)
+            if isinstance(data, dict) and img_path in image_names
         ]
         total = len(label_items)
         
@@ -3826,11 +3972,16 @@ class ProjectManager:
             for index, (img_path, data) in enumerate(label_items, start=1):
                 if progress_callback:
                     progress_callback(index - 1, total, os.path.basename(img_path))
-                if not os.path.exists(img_path): continue
-                try:
-                    img = Image.open(img_path).convert('RGB')
-                except: continue
-                
+                if not os.path.exists(img_path):
+                    continue
+                parts, states = self._export_contours(img_path, review_scope)
+                descriptions = data.get("descriptions") or {}
+                parts = {k: points for k, points in parts.items() if descriptions.get(k)}
+                if not parts:
+                    continue
+                with Image.open(img_path) as source:
+                    img = source.convert("RGB")
+
                 # 1. Process Global Image (Once per image file)
                 # Resize keeping aspect ratio so max dim is global_size
                 w_orig, h_orig = img.size
@@ -3844,23 +3995,13 @@ class ProjectManager:
                     scale_global = 1.0
                     img_global = img
                 
-                global_filename = os.path.basename(img_path)
+                global_filename = image_names[img_path]
                 global_rel_path = f"images_global/{global_filename}"
-                
-                # Only save global image if not already saved (optimization)
-                # But need to check if file actually exists in target
-                global_abs_path = os.path.join(global_dir, global_filename)
-                if img_path not in processed_globals:
-                    img_global.save(global_abs_path)
-                    processed_globals.add(img_path)
-                
+                img_global.save(os.path.join(global_dir, global_filename))
                 manual_boxes = data.get("boxes", {})
 
-                for part, points in data["parts"].items():
-                    if not points or not isinstance(points, list): continue
-                    desc = data.get("descriptions", {}).get(part, "")
-                    if not desc: continue 
-                    
+                for part, points in parts.items():
+                    desc = descriptions[part]
                     # 2. Determine Crop Center
                     # Priority: Use manual box for centering, else points
                     bx1, by1, bx2, by2 = 0, 0, 0, 0
@@ -3883,8 +4024,10 @@ class ProjectManager:
                     bottom = min(img.height, int(center_y + crop_size/2))
                     
                     crop = img.crop((left, top, right, bottom))
-                    base_name = os.path.splitext(os.path.basename(img_path))[0]
-                    crop_filename = f"{base_name}_{part}.jpg"
+                    base_name = os.path.splitext(global_filename)[0]
+                    category, instance, fragment = identity(part)
+                    token = part if part == category else f"{category}_i{instance}_f{fragment}"
+                    crop_filename = f"{base_name}_{token}.jpg"
                     crop.save(os.path.join(crops_dir, crop_filename))
                     
                     # 4. Calculate Relative Segmentation & BBox
@@ -3901,17 +4044,20 @@ class ProjectManager:
                     taxon_payload = self._label_taxon_payload(data)
                     entry = {
                         "schema_version": MULTIMODAL_SAMPLE_SCHEMA_VERSION,
-                        "id": f"{base_name}_{part}",
+                        "id": f"{base_name}_{token}",
                         "image_global": global_rel_path,
                         "image_local": f"crops/{crop_filename}",
                         "text": desc,
-                        "label": part,
+                        "label": category,
+                        "instance_id": instance,
+                        "fragment_id": fragment,
                         "taxon": taxon_payload["taxon"],
                         "taxon_rank": taxon_payload["taxon_rank"],
                         "taxon_metadata": taxon_payload["taxon_metadata"],
                         "genus": taxon_payload["genus"],
                         "annotation_status": "workbench_export",
-                        "review_status": data.get("review_status", data.get("status", "unknown")),
+                        "review_status": states[part],
+                        "visibility": part_visibility(data, part),
                         "segmentation_local": rel_points, # Points relative to crop
                         "bbox_global": bbox_global,       # Box relative to global image
                         "bbox_original": [bx1, by1, bx2, by2], # Box in original resolution

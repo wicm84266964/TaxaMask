@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 
+from .part_instances import category_of, training_record
 from .location_registry import resolve_locations
 from .project_integrity_registry import (
     get_training_baseline_snapshot,
@@ -81,7 +82,7 @@ def _effective_allowed_image_uids(
         parts = payload.get("parts") if isinstance(payload, dict) else {}
         if not isinstance(parts, dict):
             continue
-        part_names = {str(name) for name in parts}
+        part_names = {category_of(name) for name in parts}
         if not (part_names & locator_scope):
             continue
         if include_parts and not (part_names & taxonomy):
@@ -227,42 +228,12 @@ def resolve_2d_project_training_dataset(
             if isinstance(payload.get("boxes"), dict)
             else {}
         )
-        locator_parts = {
-            name: raw_parts[name]
-            for name in locator_scope
-            if name in raw_parts
-        }
-        trainable_parts = {
-            name: raw_parts[name] for name in taxonomy if name in raw_parts
-        }
-        if locator_parts:
-            locator_records.append(
-                (
-                    image_path,
-                    {
-                        "parts": locator_parts,
-                        "boxes": {
-                            name: raw_boxes[name]
-                            for name in locator_parts
-                            if name in raw_boxes
-                        },
-                    },
-                )
-            )
-        if trainable_parts:
-            parts_records.append(
-                (
-                    image_path,
-                    {
-                        "parts": trainable_parts,
-                        "boxes": {
-                            name: raw_boxes[name]
-                            for name in trainable_parts
-                            if name in raw_boxes
-                        },
-                    },
-                )
-            )
+        locator = training_record(raw_parts, raw_boxes, locator_scope)
+        trainable = training_record(raw_parts, raw_boxes, taxonomy)
+        if locator["parts"]:
+            locator_records.append((image_path, locator))
+        if trainable["parts"]:
+            parts_records.append((image_path, trainable))
         sample_uid_by_path[image_path] = image_uid
     return {
         "database_path": database_path,

@@ -1,6 +1,8 @@
 try:
+    from AntSleap.core.part_instances import caption, category_of, identity
     from AntSleap.ui.main_window_stage6_dependencies import *
 except ImportError:
+    from core.part_instances import caption, category_of, identity
     from ui.main_window_stage6_dependencies import *
 
 
@@ -69,6 +71,18 @@ class MainWindowBlinkContextMixin:
         box = _clean_box(vlm.get(parent_part) if isinstance(vlm, dict) else None)
         if box:
             return box, "vlm"
+        # Imported masks often have no separate manual box. Use the visible
+        # parent outline as a local context without writing a box into the project.
+        labels = self.project.get_labels(self.current_image)
+        keys = [key for key, pts in labels.items() if pts and category_of(key) == category_of(parent_part)]
+        if parent_part != category_of(parent_part):
+            keys = [key for key in keys if identity(key)[:2] == identity(parent_part)[:2]]
+        if keys and len({identity(k)[1] for k in keys}) == 1:
+            coords = [xy for k in keys for xy in labels[k]]
+            xs, ys = zip(*coords)
+            box = _clean_box([min(xs), min(ys), max(xs), max(ys)])
+            if box:
+                return box, "polygon"
         return None, "none"
 
     def _current_shrink_loose_boxes(self):
@@ -154,19 +168,20 @@ class MainWindowBlinkContextMixin:
             )
             return context
 
-        parent_part, parent_source = self._resolve_child_parent(selected_part)
+        child_part = category_of(selected_part)
+        parent_part, parent_source = self._resolve_child_parent(child_part)
         context.update(
             {
                 "role": "child",
-                "child_part": selected_part,
+                "child_part": child_part,
                 "parent_part": parent_part,
                 "parent_source": parent_source,
             }
         )
         if parent_part:
-            context["route_label"] = f"{parent_part} -> {selected_part}"
+            context["route_label"] = f"{parent_part} -> {child_part}"
             parent_box, parent_box_source = self._parent_context_box(parent_part)
-            route_entry = self._route_entry_for_context(parent_part, selected_part)
+            route_entry = self._route_entry_for_context(parent_part, child_part)
             route_status, route_status_text, has_appointed = self._route_expert_status(route_entry)
             context.update(
                 {
@@ -240,7 +255,7 @@ class MainWindowBlinkContextMixin:
             return
         context = dict(context or getattr(self, "current_blink_context", {}) or {})
         role = context.get("role") or "none"
-        selected_part = context.get("selected_part") or ""
+        selected_part = caption(context.get("selected_part") or "")
         parent_part = context.get("parent_part") or ""
         child_part = context.get("child_part") or ""
 
@@ -366,7 +381,7 @@ class MainWindowBlinkContextMixin:
 
         taxonomy = list(self.project.project_data.get("taxonomy", []))
         remembered_parent_map = self.project.get_blink_context_roi_parents()
-        remembered_parent = remembered_parent_map.get(str(selected_part or "").strip())
+        remembered_parent = remembered_parent_map.get(category_of(selected_part))
         preferred_roi_parts = _blink_preferred_roi_parts(selected_part, remembered_parent)
         roi_candidates = self._collect_blink_roi_candidates(
             self.current_image,
@@ -421,8 +436,8 @@ class MainWindowBlinkContextMixin:
         focus_roi = session.get("focus_roi", {})
         if not isinstance(focus_roi, dict):
             focus_roi = {}
-        remembered_target_part = session.get("target_part")
-        remembered_parent_part = str(focus_roi.get("part") or "").strip()
+        remembered_target_part = category_of(session.get("target_part"))
+        remembered_parent_part = category_of(str(focus_roi.get("part") or "").strip())
         if remembered_parent_part and remembered_target_part:
             if remembered_parent_part == remembered_target_part:
                 self.project.clear_blink_context_parent(remembered_target_part)
@@ -448,7 +463,7 @@ class MainWindowBlinkContextMixin:
     def on_blink_parent_context_changed(self, _index=None):
         if getattr(self, "_updating_blink_parent_context", False):
             return
-        child_part = self._current_part_name()
+        child_part = category_of(self._current_part_name())
         parent_part = self.combo_blink_parent_context.currentData() if hasattr(self, "combo_blink_parent_context") else None
         child_part = str(child_part or "").strip()
         parent_part = str(parent_part or "").strip()

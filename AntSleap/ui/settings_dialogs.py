@@ -35,7 +35,8 @@ try:
         apply_surface_role,
         apply_theme_button_style,
         get_theme_stylesheet,
-        normalize_theme,
+        ENABLED_THEMES,
+        application_theme,
     )
 except ImportError:
     from core.runtime_device import normalize_device_preference
@@ -58,7 +59,8 @@ except ImportError:
         apply_surface_role,
         apply_theme_button_style,
         get_theme_stylesheet,
-        normalize_theme,
+        ENABLED_THEMES,
+        application_theme,
     )
 
 
@@ -68,7 +70,7 @@ class GeneralSettingsDialog(QDialog):
     def __init__(self, params, lang="en", parent=None):
         super().__init__(parent)
         self.lang = lang
-        self.current_theme = normalize_theme(params.get("theme", "classic_dark"))
+        self.current_theme = application_theme(params.get("theme"))
         self.setWindowTitle(tr("General Application Settings", lang))
         self.resize(620, 460)
         self.setStyleSheet(get_theme_stylesheet(self.current_theme))
@@ -100,18 +102,14 @@ class GeneralSettingsDialog(QDialog):
         self.language_combo.setCurrentIndex(language_index if language_index >= 0 else 0)
         form.addRow(QLabel(tr("Language:", lang)), self.language_combo)
 
-        self.theme_combo = NoWheelComboBox()
-        self.theme_combo.addItem(tr("Dark Mode (Deep Space Neon)", lang), "dark")
-        self.theme_combo.addItem(tr("Dark Mode (Classic)", lang), "classic_dark")
-        self.theme_combo.addItem(tr("Light Mode", lang), "light")
-        theme_index = self.theme_combo.findData(self.current_theme)
-        self.theme_combo.setCurrentIndex(theme_index if theme_index >= 0 else 0)
-        form.addRow(QLabel(tr("Theme:", lang)), self.theme_combo)
-
-        theme_note = QLabel(tr("Choose Deep Space Neon, Classic Dark, or Light Mode for all workbenches.", lang))
-        theme_note.setWordWrap(True)
-        theme_note.setObjectName("mutedLabel")
-        form.addRow(QLabel(""), theme_note)
+        self.theme_combo = NoWheelComboBox(self)
+        for key, label in ENABLED_THEMES.items():
+            self.theme_combo.addItem(tr(label, lang), key)
+        self.theme_combo.setCurrentIndex(self.theme_combo.findData(self.current_theme))
+        if self.theme_combo.count() > 1:
+            form.addRow(QLabel(tr("Theme:", lang)), self.theme_combo)
+        else:
+            self.theme_combo.hide()
 
         self.startup_combo = NoWheelComboBox()
         self.startup_combo.addItem(tr("Show Start Center", lang), "start_center")
@@ -176,7 +174,7 @@ class GeneralSettingsDialog(QDialog):
         try:
             return {
                 "language": self.language_combo.currentData() or "en",
-                "theme": normalize_theme(self.theme_combo.currentData() or "dark"),
+                "theme": application_theme(self.theme_combo.currentData()),
                 "startup_behavior": self.startup_combo.currentData() or "start_center",
                 "project_autosave_interval_sec": int(float(self.autosave_seconds.text())),
                 "runtime_device": normalize_device_preference(self.runtime_combo.currentData() or "auto"),
@@ -195,7 +193,7 @@ class GeneralSettingsDialog(QDialog):
             "settings_scope": "general",
             "settings_question_focus": "Application language, startup behavior, autosave timing, and default runtime device.",
             "language": self.language_combo.currentData() or "en",
-            "theme": normalize_theme(self.theme_combo.currentData() or "dark"),
+            "theme": application_theme(self.theme_combo.currentData()),
             "startup_behavior": self.startup_combo.currentData() or "start_center",
             "project_autosave_interval_sec": self.autosave_seconds.text().strip(),
             "runtime_device": normalize_device_preference(self.runtime_combo.currentData() or "auto"),

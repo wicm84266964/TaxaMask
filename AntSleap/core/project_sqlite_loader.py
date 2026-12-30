@@ -1,6 +1,8 @@
+import copy
 import json
 import os
 
+from .part_instances import CONTOUR_IDS, contour_key
 from .project import DEFAULT_CATEGORY_SUPERCATEGORY
 from .project_sqlite_schema import (
     PROJECT_2D_PROJECT_TYPE,
@@ -181,13 +183,33 @@ def _load_polygons(connection, labels, label_id_to_image_path):
 
     for image_path, parts in grouped.items():
         entry = labels.setdefault(image_path, _default_label_entry())
-        multi_polygons = {}
+        metadata = entry.get(LABEL_PART_METADATA_FIELD, {})
         for part_name, polygons in parts.items():
-            entry.setdefault("parts", {})[part_name] = polygons[0]
-            if len(polygons) > 1:
-                multi_polygons[part_name] = polygons
-        if multi_polygons:
-            entry["part_polygons"] = multi_polygons
+            part_meta = metadata.get(part_name, {})
+            ids = part_meta.pop(CONTOUR_IDS, None)
+            if ids is not None and (not isinstance(ids, list) or len(ids) != len(polygons)):
+                raise ValueError(f"invalid_contour_ids:{part_name}")
+            for i, points in enumerate(polygons):
+                if ids is not None:
+                    instance, fragment = ids[i]
+                    key = contour_key(part_name, instance, fragment)
+                elif i:
+                    # Older multi-polygon records share a single review decision.
+                    key = contour_key(part_name, i + 1)
+                    if part_meta:
+                        metadata[key] = copy.deepcopy(part_meta)
+                    for field in ("descriptions", "description_sources"):
+                        if part_name in entry.get(field, {}):
+                            entry[field][key] = copy.deepcopy(entry[field][part_name])
+                else:
+                    key = part_name
+                if key in entry["parts"]:
+                    raise ValueError(f"duplicate_contour_key:{key}")
+                entry["parts"][key] = points
+            if not part_meta:
+                metadata.pop(part_name, None)
+        if not metadata:
+            entry.pop(LABEL_PART_METADATA_FIELD, None)
 
 
 def _load_label_part_metadata(connection, labels, label_id_to_image_path):
@@ -412,6 +434,7 @@ def load_2d_sqlite_project_data(database_path, *, project_dir=None):
             "vlm_preannotation": _as_dict(settings.get("vlm_preannotation", {})),
             "blink_context_roi_parents": _as_dict(settings.get("blink_context_roi_parents", {})),
             "parent_box_aspect_ratios": _as_dict(settings.get("parent_box_aspect_ratios", {})),
+            "mask_colors": _as_dict(settings.get("mask_colors", {})),
             "model_profiles": _load_model_profiles(connection, settings),
             "cascade_routes": _as_dict(settings.get("cascade_routes", {})),
         }

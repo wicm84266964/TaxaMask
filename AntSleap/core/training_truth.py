@@ -163,7 +163,33 @@ def remove_part_training_truth(label_entry, part_name):
     return True
 
 
+VISIBILITY_FIELD = "visibility_v1"
+VISIBILITY_STATES = ("unassessed", "visible", "partial", "not_visible", "uncertain", "absent")
+IGNORED_VISIBILITY = frozenset({"not_visible", "uncertain", "absent"})
+
+
+def part_visibility(label_entry, part_name):
+    # Visibility belongs to the category in this view, not to one contour.
+    from .part_instances import category_of
+    metadata = _as_mapping(_as_mapping(label_entry).get(LABEL_PART_METADATA_FIELD))
+    return _as_mapping(metadata.get(category_of(part_name))).get(VISIBILITY_FIELD, "unassessed")
+
+
+def recorded_visibility(label_entry):
+    metadata = _as_mapping(_as_mapping(label_entry).get(LABEL_PART_METADATA_FIELD))
+    return {key: value[VISIBILITY_FIELD] for key, value in metadata.items()
+            if isinstance(value, Mapping) and VISIBILITY_FIELD in value}
+
+
 def resolve_part_training_trust(label_entry, part_name):
+    decision = _resolve_review(label_entry, part_name)
+    visibility = part_visibility(label_entry, part_name)
+    if visibility in IGNORED_VISIBILITY and decision["state"] != "conflict":
+        decision.update(eligible=False, reason="visibility_" + visibility)
+    return decision
+
+
+def _resolve_review(label_entry, part_name):
     """Resolve training eligibility without mutating legacy project data."""
 
     clean_part = _clean_text(part_name)

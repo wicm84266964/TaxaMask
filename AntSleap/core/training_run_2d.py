@@ -6,6 +6,7 @@ import os
 import random
 from dataclasses import dataclass
 
+from .part_instances import training_trajectories
 from .file_integrity import FULL_FILE_ALGORITHM, compute_fingerprint
 from .project_training_inputs import resolve_2d_project_training_dataset
 from .safe_io import atomic_write_json
@@ -360,22 +361,7 @@ def prepare_blink_training_run(
             & set(dataset["label_snapshots_by_uid"])
         ):
             label = dataset["label_snapshots_by_uid"][uid]
-            trajectories = (
-                label.get("trajectories")
-                if isinstance(label.get("trajectories"), dict)
-                else {}
-            )
-            trajectory = trajectories.get(target_part)
-            if trajectory is None:
-                continue
-            context = (
-                trajectory.get("parent_context", {})
-                if isinstance(trajectory, dict)
-                else {}
-            )
-            if parent_part and str(context.get("parent_part") or "") != str(
-                parent_part
-            ):
+            if not any(training_trajectories(label, target_part, parent_part)):
                 continue
             records.append(
                 (dataset["source_paths_by_uid"][uid], label)

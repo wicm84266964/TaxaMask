@@ -13,6 +13,7 @@ from PySide6.QtCore import Qt, Signal, QPointF, QRectF, QThread, QTimer
 from PySide6.QtGui import QColor, QPainter, QBrush, QPen, QPainterPath, QPixmap
 try:
     from AntSleap.core.project import AUTO_BOX_SOURCE_VLM
+    from AntSleap.core.part_instances import category_of
     from AntSleap.core.training_truth import resolve_part_training_trust
     from AntSleap.core.cascade_routes import build_expert_id
     from AntSleap.core.expert_notes import format_expert_display_name, load_expert_notes, set_expert_note
@@ -52,6 +53,7 @@ try:
     )
 except ImportError:
     from core.project import AUTO_BOX_SOURCE_VLM
+    from core.part_instances import category_of
     from core.training_truth import resolve_part_training_trust
     from core.cascade_routes import build_expert_id
     from core.expert_notes import format_expert_display_name, load_expert_notes, set_expert_note
@@ -2861,8 +2863,8 @@ class BlinkLabWidget(QWidget):
             expert_result = self.engine.cascade_manager.infer_child_part(
                 self.current_image_path,
                 focus_box,
-                part,
-                parent_part=parent_part,
+                category_of(part),
+                parent_part=category_of(parent_part),
                 route_manifest=route_manifest,
             )
             if not isinstance(expert_result, dict):
@@ -3158,7 +3160,7 @@ class BlinkLabWidget(QWidget):
             return
         try:
             part = require_safe_blink_expert_part_name(
-                self.session_target_part or self.canvas.current_tool_part
+                category_of(self.session_target_part or self.canvas.current_tool_part)
             )
         except ValueError as exc:
             self.lbl_status.setText(str(exc))
@@ -3576,8 +3578,8 @@ class BlinkLabWidget(QWidget):
         return bool(route.get("expert_id") or route.get("expert_part") or route.get("expert_filename"))
 
     def _route_context_for_training(self, parent_part, child_part):
-        clean_parent = str(parent_part or "").strip()
-        clean_child = str(child_part or "").strip()
+        clean_parent = category_of(str(parent_part or "").strip())
+        clean_child = category_of(str(child_part or "").strip())
         return {
             "parent_part": clean_parent or None,
             "child_part": clean_child or None,

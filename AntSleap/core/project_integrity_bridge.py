@@ -20,7 +20,8 @@ from .project_integrity_registry import (
 )
 from .project_traceability import PROJECT_KIND_2D, new_project_data_version_id
 from .training_preflight import sanitize_box, sanitize_polygon
-from .training_truth import get_part_training_truth, resolve_part_training_trust
+from .part_instances import contour_decisions
+from .training_truth import get_part_training_truth, recorded_visibility
 
 
 PROJECT_SCHEMA_SNAPSHOT_ID = "taxamask_2d_training_schema_v1"
@@ -87,8 +88,9 @@ def _confirmed_label_snapshot(
     boxes = {}
     review = {}
     legacy_count = 0
+    decisions = contour_decisions(label_entry)
     for part_name in sorted(str(name) for name in raw_parts):
-        decision = resolve_part_training_trust(label_entry, part_name)
+        decision = decisions[part_name]
         if decision.get("state") == "conflict":
             raise ValueError(f"training_truth_conflict:{image_uid}:{part_name}")
         if not decision.get("eligible"):
@@ -126,6 +128,9 @@ def _confirmed_label_snapshot(
         "trajectories": trajectories,
         "review": review,
     }
+    visibility = recorded_visibility(label_entry)
+    if visibility:
+        payload["visibility"] = visibility
     return canonical_snapshot_text(payload), legacy_count
 
 

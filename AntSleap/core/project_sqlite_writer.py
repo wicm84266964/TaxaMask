@@ -1,6 +1,7 @@
 import json
 import os
 
+from .part_instances import storage_metadata, storage_polygons
 from .project_sqlite_schema import (
     PROJECT_2D_PROJECT_TYPE,
     json_text,
@@ -211,6 +212,7 @@ def write_project_metadata(connection, project_manager, *, project_data_version_
         "vlm_preannotation": _as_dict(project_data.get("vlm_preannotation", {})),
         "blink_context_roi_parents": _as_dict(project_data.get("blink_context_roi_parents", {})),
         "parent_box_aspect_ratios": _as_dict(project_data.get("parent_box_aspect_ratios", {})),
+        "mask_colors": _as_dict(project_data.get("mask_colors", {})),
         "image_groups": _as_dict(project_data.get("image_groups", {})),
         "model_profiles": _as_dict(project_data.get("model_profiles", {})),
         "cascade_routes": _as_dict(project_data.get("cascade_routes", {})),
@@ -404,11 +406,14 @@ def write_image_state(connection, project_manager, image_path):
     )
     label_id = int(cursor.lastrowid)
 
-    for part_name in _label_part_names(label_data):
+    polygons_by_category = storage_polygons(label_data, _clean_points)
+    part_keys = dict.fromkeys(_label_part_names(label_data))
+    part_keys.update(dict.fromkeys(polygons_by_category))
+    for part_name in part_keys:
         part_metadata = _as_dict(
             _as_dict(label_data.get(LABEL_PART_METADATA_FIELD, {})).get(part_name, {})
         )
-        clean_metadata = dict(part_metadata)
+        clean_metadata = storage_metadata(part_metadata, polygons_by_category.get(part_name))
         if TRAINING_TRUTH_METADATA_KEY in clean_metadata:
             clean_truth = sanitize_training_truth_record(
                 clean_metadata.get(TRAINING_TRUTH_METADATA_KEY)
@@ -427,23 +432,14 @@ def write_image_state(connection, project_manager, image_path):
             (label_id, part_name, json_text(clean_metadata)),
         )
 
-    parts = _as_dict(label_data.get("parts", {}))
-    multi_parts = _as_dict(label_data.get("part_polygons", {}))
-    for part_name, points in parts.items():
-        clean_part = str(part_name or "").strip()
-        if not clean_part:
-            continue
-        polygons = multi_parts.get(clean_part) if isinstance(multi_parts.get(clean_part), list) else [points]
-        for polygon_index, polygon in enumerate(polygons):
-            clean_points = _clean_points(polygon)
-            if not clean_points:
-                continue
+    for category, rows in polygons_by_category.items():
+        for polygon_index, (_, points) in enumerate(rows):
             connection.execute(
                 """
                 INSERT INTO label_polygons (label_id, part_name, polygon_index, points_json, source)
                 VALUES (?, ?, ?, ?, ?)
                 """,
-                (label_id, clean_part, polygon_index, json_text(clean_points), "project_manager"),
+                (label_id, category, polygon_index, json_text(points), "project_manager"),
             )
 
     for box_key, box_type in (("boxes", "manual"), ("shrink_loose_boxes", "shrink_loose")):

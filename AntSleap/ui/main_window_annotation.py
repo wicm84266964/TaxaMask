@@ -206,6 +206,7 @@ class MainWindowAnnotationMixin:
                 self.project.remember_blink_context_parent(part, context.get("parent_part"), save=False)
             self.log(tr("Saved manual ROI box for {0}.", self.current_lang).format(part))
         self._schedule_project_save()
+        self._refresh_canvas_part_display()
         self._refresh_blink_refine_state()
 
     def on_sam_mask_generated(self, pts, box=None):
@@ -358,6 +359,8 @@ class MainWindowAnnotationMixin:
                 # Empty points means DELETE
                 self.project.delete_label(target_image, p, save=False)
             else:
+                if description_text is None and hasattr(self, "instance_combo") and p != self._current_part_name():
+                    description_text = self.project.get_part_description(target_image, p)
                 label_description = self.desc_box.toPlainText() if description_text is None else str(description_text)
                 if label_description.strip() == "Auto-Annotated":
                     label_description = ""
@@ -387,6 +390,11 @@ class MainWindowAnnotationMixin:
         if not hasattr(self, "canvas"):
             return
         entry = self._label_entry_for_image(self.current_image)
+        if hasattr(self, "instance_combo"):
+            old_key = self._current_part_name()
+            self._sync_instance_controls()
+            if old_key != self._current_part_name():
+                self._activate_contour()
         mapping = {}
         canvas_parts = getattr(self.canvas, "polygons", {}) or {}
         for part_name in set(canvas_parts) | set(entry.get("parts") or {}):
@@ -402,8 +410,7 @@ class MainWindowAnnotationMixin:
                 caption = f"{tr('confirmed', self.current_lang)} · {source}"
             mapping[part_name] = {"kind": state["kind"], "caption": caption}
         legend = [
-            tr("Confirmed = solid, review-pending = dashed, selected = thicker.", self.current_lang),
-            tr("Confirm AI drafts before training. Color is not the only status cue.", self.current_lang),
+            tr("Same color = same structure. Dashed = pending. Thick = selected.", self.current_lang),
         ]
         captions = {
             "manual": tr("[manual box]", self.current_lang),

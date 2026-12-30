@@ -55,7 +55,7 @@ from .style import (
     BUTTON_ROLE_NEUTRAL,
     apply_semantic_button_style,
     get_theme_config,
-    normalize_theme,
+    application_theme,
 )
 
 
@@ -247,7 +247,7 @@ class TaxaMaskAgentPanel(QWidget):
         self._last_context_prompt = ""
         self._running_state = "stopped"
         self._dashboard_page_shown = False
-        self.current_theme = normalize_theme(getattr(parent, "current_theme", "dark"))
+        self.current_theme = application_theme(getattr(parent, "current_theme", None))
         self.browser_mode = self._resolve_browser_mode()
         self._browser_opened_for_url = ""
         self.setObjectName("taxamaskAgentPanel")
@@ -1888,6 +1888,7 @@ exec "$@"
     document.body?.classList.add("taxamask-embed-body");
     if (!document.head) return;
     let style = document.querySelector("#taxamask-agent-embed-style");
+    if (!taxamaskEmbedCss && !style) return;
     if (!style) {
       style = document.createElement("style");
       style.id = "taxamask-agent-embed-style";
@@ -1968,6 +1969,7 @@ exec "$@"
               document.body?.classList.add("taxamask-embed-body");
               if (!document.head) return false;
               let style = document.querySelector("#taxamask-agent-embed-style");
+              if (!css && !style) return true;
               if (!style) {{
                 style = document.createElement("style");
                 style.id = "taxamask-agent-embed-style";
@@ -1980,7 +1982,7 @@ exec "$@"
         )
 
     def _apply_style(self, theme=None):
-        self.current_theme = normalize_theme(theme or getattr(self, "current_theme", "dark"))
+        self.current_theme = application_theme(theme or self.current_theme)
         c = get_theme_config(self.current_theme)
         self.setStyleSheet(
             f"""

@@ -25,6 +25,7 @@ try:
         query_literature_part_descriptions,
         query_literature_text_blocks,
     )
+    from AntSleap.core.part_instances import caption, category_of
     from AntSleap.ui.main_window_dialog_support import _blink_preferred_roi_parts
     from AntSleap.ui.main_window_i18n import tr
     from AntSleap.ui.main_window_widgets import NoWheelComboBox
@@ -44,6 +45,7 @@ except ImportError:
         query_literature_part_descriptions,
         query_literature_text_blocks,
     )
+    from core.part_instances import caption, category_of
     from ui.main_window_dialog_support import _blink_preferred_roi_parts
     from ui.main_window_i18n import tr
     from ui.main_window_widgets import NoWheelComboBox
@@ -72,6 +74,18 @@ class ExportDialog(QDialog):
         self.format_combo.addItem(tr("COCO (Standard)", self.lang), "coco")
         self.format_combo.addItem(tr("YOLO (Segmentation)", self.lang), "yolo")
         layout.addWidget(self.format_combo)
+        self.scope_combo = NoWheelComboBox()
+        self.scope_combo.addItem(tr("Confirmed instances only", self.lang), "confirmed")
+        self.scope_combo.addItem(tr("Draft contours only", self.lang), "draft")
+        self.scope_combo.addItem(tr("All contours (including drafts)", self.lang), "all")
+        layout.addWidget(QLabel(tr("Review scope", self.lang)))
+        layout.addWidget(self.scope_combo)
+        self.export_hint = QLabel()
+        self.export_hint.setWordWrap(True)
+        layout.addWidget(self.export_hint)
+        self.format_combo.currentIndexChanged.connect(self._update_export_hint)
+        self.scope_combo.currentIndexChanged.connect(self._update_export_hint)
+        self._update_export_hint()
         self.path_edit = QLineEdit()
         self.path_edit.setPlaceholderText(tr("Select export directory...", self.lang))
         if self.default_dir:
@@ -94,6 +108,20 @@ class ExportDialog(QDialog):
         btn_layout.addWidget(btn_ok)
         btn_layout.addWidget(btn_cancel)
         layout.addLayout(btn_layout)
+
+    def get_review_scope(self):
+        return self.scope_combo.currentData()
+
+    def _update_export_hint(self, *_):
+        hints = []
+        if self.get_review_scope() != "confirmed":
+            hints.append(tr("Includes unverified data. Use for review only.", self.lang))
+        if self.get_format() == "multimodal":
+            hints.append(tr("Only contours with descriptions are exported.", self.lang))
+        if self.get_format() == "yolo":
+            hints.append(tr("YOLO splits fragments into separate rows. Use COCO to keep them together.", self.lang))
+        self.export_hint.setText(" ".join(hints))
+        self.export_hint.setVisible(bool(hints))
 
     def browse(self):
         start_dir = self.path_edit.text().strip() or self.default_dir
@@ -126,6 +154,8 @@ class BlinkEntryDialog(QDialog):
         self.target_combo = NoWheelComboBox()
         for part in taxonomy:
             self.target_combo.addItem(tr(part, self.lang), part)
+        if selected_part != category_of(selected_part) and category_of(selected_part) in taxonomy:
+            self.target_combo.addItem(caption(selected_part), selected_part)
         selected_idx = self.target_combo.findData(selected_part)
         if selected_idx >= 0:
             self.target_combo.setCurrentIndex(selected_idx)
@@ -177,7 +207,7 @@ class BlinkEntryDialog(QDialog):
 
     def _sync_preferred_roi(self, _index):
         target_part = self.target_combo.currentData() or self.target_combo.currentText()
-        remembered_parent = self.remembered_parent_map.get(str(target_part or "").strip())
+        remembered_parent = self.remembered_parent_map.get(category_of(target_part))
         for preferred_part in _blink_preferred_roi_parts(target_part, remembered_parent):
             for idx in range(self.roi_combo.count()):
                 candidate = self.roi_combo.itemData(idx)

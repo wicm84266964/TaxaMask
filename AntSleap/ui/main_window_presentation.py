@@ -4,6 +4,9 @@ except ImportError:
     from ui.main_window_presentation_dependencies import *
 
 
+from .style import ENABLED_THEMES, application_theme
+
+
 class MainWindowPresentationMixin:
     def create_menus(self):
         menubar = self.menuBar()
@@ -44,12 +47,19 @@ class MainWindowPresentationMixin:
         workflow_menu.addAction("物种与个体标注", self.enter_instance_workflow)
         workflow_menu.addAction("新建物种与个体项目", self.new_instance_project)
         workflow_menu.addAction(tr("Create 2D/STL project", self.current_lang), self.new_project)
-        verify_current_action = workflow_menu.addAction(tr("Verify Current Image", self.current_lang))
-        verify_current_action.setShortcut(QKeySequence("Ctrl+Enter"))
-        if instances:
-            verify_current_action.triggered.connect(lambda checked=False: self.instance_workbench.guard(lambda: self.instance_workbench.review("complete")))
-        else:
-            verify_current_action.triggered.connect(lambda checked=False: self.verify_current_image())
+        if not hasattr(self, "verify_current_action"):
+            from PySide6.QtGui import QAction
+            self.advance_review_action = QAction(self)
+            self.advance_review_action.setCheckable(True)
+            self.verify_current_action = QAction(self)
+            self.verify_current_action.setShortcut(QKeySequence("Ctrl+Enter"))
+            self.verify_current_action.triggered.connect(self._verify_visible_image)
+            self.tabs.currentChanged.connect(self._sync_verify_action)
+        self.verify_current_action.setText(tr("Verify Current Image", self.current_lang))
+        workflow_menu.addAction(self.verify_current_action)
+        self.advance_review_action.setText(tr("After confirmation, open next pending 2D image", self.current_lang))
+        workflow_menu.addAction(self.advance_review_action)
+        self._sync_verify_action()
         if self._is_tif_workflow_enabled():
             workflow_menu.addAction(tr("TIF Volume Workflow", self.current_lang), self.enter_tif_workflow)
             workflow_menu.addAction(tr("Create TIF project", self.current_lang), self.new_tif_project)
@@ -61,6 +71,23 @@ class MainWindowPresentationMixin:
         if self._is_tif_workflow_enabled():
             settings_menu.addAction(tr("TIF Volume Model Settings", self.current_lang), self.open_tif_model_settings)
         settings_menu.addAction("物种与个体模型设置", lambda: self._open_model_settings_from_agent("instances"))
+
+    def _sync_verify_action(self):
+        current = self.tabs.currentWidget()
+        self.advance_review_action.setEnabled(current is self.workbench_widget)
+        self.verify_current_action.setEnabled(current is not None and (
+            current is self.workbench_widget or current is getattr(self, "instance_workbench", None)
+        ))
+
+    def _verify_visible_image(self):
+        current = self.tabs.currentWidget()
+        if current is self.workbench_widget:
+            if self.canvas.is_drawing:
+                self.log(tr("Finish drawing or press Esc first.", self.current_lang))
+                return
+            self.verify_current_image()
+        elif current is not None and current is getattr(self, "instance_workbench", None):
+            current.guard(lambda: current.review("complete"))
 
     def on_global_labels_updated(self):
         """Called when the child expert session applies changes back to the global project."""
@@ -109,6 +136,7 @@ class MainWindowPresentationMixin:
         self.label_taxonomy.setToolTip(taxon_tooltip)
         self.genus_combo.setToolTip(taxon_tooltip)
         self.label_structures.setText(tr("Structures", self.current_lang))
+        self._translate_instance_controls()
         if hasattr(self, "btn_rename_part"):
             self.btn_rename_part.setText(tr("Rename Structure", self.current_lang))
         self.label_ai_workflow.setText(tr("Auto Annotation", self.current_lang))
@@ -327,8 +355,6 @@ class MainWindowPresentationMixin:
             self.config.set("language", self.current_lang)
         if values["theme"] != old_theme:
             self.change_theme(values["theme"])
-        else:
-            self.config.set("theme", self.current_theme)
         self.config.save()
         self.log(tr("General settings updated.", self.current_lang))
         self.refresh_ui()
@@ -500,9 +526,10 @@ class MainWindowPresentationMixin:
         self.log(tr("Language: {0}", self.current_lang).format(lang))
 
     def change_theme(self, theme):
-        theme = normalize_theme(theme)
+        theme = application_theme(theme)
         self.current_theme = theme
-        self.config.set("theme", theme)
+        if len(ENABLED_THEMES) > 1:
+            self.config.set("theme", theme)
         app = QApplication.instance()
         if isinstance(app, QApplication):
             app.setProperty("activeTheme", theme)
@@ -528,7 +555,7 @@ class MainWindowPresentationMixin:
         self.update_widget_themes()
         self.update_button_themes()
         refresh_themed_buttons(self, theme)
-        theme_label = tr({"light": "Light Mode", "classic_dark": "Dark Mode (Classic)"}.get(theme, "Dark Mode (Deep Space Neon)"), self.current_lang)
+        theme_label = tr(ENABLED_THEMES[theme], self.current_lang)
         self.log(f"{tr('Theme', self.current_lang)}: {theme_label}")
 
     def update_widget_themes(self):

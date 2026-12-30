@@ -226,7 +226,15 @@ The original TIFF stack remains unchanged. A reslice records:
 
 Grayscale image reslicing uses linear interpolation. Mask and label reslicing use nearest-neighbor interpolation.
 
+## Reviewing multiple structures in a 2D image
+
+Use **New instance** for a second object of the same category. Use **Add fragment** for a disconnected visible section of the same object. Right-click a structure in the tree to set a project color shared by all its instances. Visibility applies to that category in the current image. Marking a part as out of view, uncertain or absent preserves its outlines and excludes them from built-in training.
+
+The default export includes reviewed instances with all fragments confirmed. COCO keeps the fragments together. YOLO segmentation stores them on separate lines with a grouping record in `instances.json`. Explicit visibility decisions appear in `visibility.json`.
+
 ## Agent Center
+
+Open the resizable floating chat from a workbench to keep the image in view. It shares the home panel's conversation and unsent text. The black and gold theme is currently the only selectable theme.
 
 TaxaMask includes the first-party Ant-Code Agent Center under `vendor/ant-code/`. It helps inspect project state, explain errors, review profiles, and make code changes after confirmation.
 

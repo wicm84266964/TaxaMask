@@ -4,7 +4,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QWidget, QHBoxLayout, QSpinBox, QDoubleSpinBox, QPushButton, QMenu, QToolButton, QComboBox
+from PySide6.QtWidgets import QApplication, QWidget, QHBoxLayout, QSpinBox, QDoubleSpinBox, QPushButton, QMenu, QToolButton, QComboBox, QLabel
 from PySide6.QtSvg import QSvgRenderer
 from AntSleap.ui.style import (apply_theme_to_app, get_theme_config, normalize_theme, arrow_asset,
                               register_windows_scholarly_ui_fonts, apply_semantic_button_style, BUTTON_ROLE_NEUTRAL)
@@ -33,7 +33,7 @@ class SharedThemeTests(unittest.TestCase):
         finally:
             dialog.close()
 
-    def test_first_launch_defaults_to_black_gold_and_remembers_saved_theme(self):
+    def test_only_classic_is_offered_even_with_old_preferences(self):
         import tempfile
         from AntSleap.core.config import ConfigManager
         root = Path(__file__).resolve().parents[1] / ".tmp_validation"
@@ -43,16 +43,20 @@ class SharedThemeTests(unittest.TestCase):
             legacy = Path(folder) / "absent-legacy.json"
             config = ConfigManager(path, legacy)
             self.assertEqual(config.get("theme"), "classic_dark")
-            dialog = GeneralSettingsDialog({}, "zh")
-            try:
-                self.assertEqual(dialog.theme_combo.currentData(), "classic_dark")
-                for theme in ("light", "dark", "classic_dark"):
-                    dialog.theme_combo.setCurrentIndex(dialog.theme_combo.findData(theme))
-                    config.set("theme", dialog.get_values()["theme"])
-                    config.save()
+            for theme in ("light", "dark", "classic_dark"):
+                config.set("theme", theme)
+                config.save()
+                dialog = GeneralSettingsDialog({"theme": ConfigManager(path, legacy).get("theme")}, "zh")
+                try:
+                    self.assertEqual(dialog.theme_combo.count(), 1)
+                    self.assertTrue(dialog.theme_combo.isHidden())
+                    self.assertEqual(dialog.get_values()["theme"], "classic_dark")
+                    self.assertEqual(dialog.get_agent_context()["theme"], "classic_dark")
+                    self.assertFalse(any("深空霓虹" in label.text() or "浅色模式" in label.text()
+                                         for label in dialog.findChildren(QLabel)))
                     self.assertEqual(ConfigManager(path, legacy).get("theme"), theme)
-            finally:
-                dialog.close()
+                finally:
+                    dialog.close()
 
     def test_black_gold_agent_and_action_buttons_do_not_reuse_blue(self):
         from types import SimpleNamespace
@@ -74,7 +78,7 @@ class SharedThemeTests(unittest.TestCase):
         neon = TaxaMaskAgentPanel._web_embed_style_source(SimpleNamespace(current_theme="dark"))
         self.assertIn("linear-gradient", neon)
 
-    def test_numeric_text_fits_and_keyboard_editing_in_all_themes(self):
+    def test_numeric_text_fits_and_keyboard_editing_with_legacy_preferences(self):
         window = QWidget(); layout = QHBoxLayout(window)
         spin = QSpinBox(); spin.setRange(5, 90); spin.setSuffix("%")
         decimal = QDoubleSpinBox(); decimal.setRange(-100, 100); decimal.setDecimals(2)
@@ -82,6 +86,7 @@ class SharedThemeTests(unittest.TestCase):
         try:
             for theme in ("dark", "classic_dark", "light"):
                 apply_theme_to_app(theme)
+                self.assertEqual(self.app.property("activeTheme"), "classic_dark")
                 window.show(); self.app.processEvents()
                 for control, values in ((spin, [5, 35, 90]), (decimal, [-100, -12.34, 100])):
                     for value in values:
@@ -113,7 +118,7 @@ class SharedThemeTests(unittest.TestCase):
                     self.assertTrue(Path(path).is_file())
                     self.assertTrue(QSvgRenderer(path).isValid())
                 for button in buttons:
-                    self.assertIn(arrow_asset(theme), button.styleSheet())
+                    self.assertIn(arrow_asset("classic_dark"), button.styleSheet())
                 combo.setCurrentIndex(1); self.assertEqual(combo.currentText(), "B")
         finally:
             window.close()

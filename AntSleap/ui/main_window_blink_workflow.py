@@ -1,6 +1,8 @@
 try:
+    from AntSleap.core.part_instances import caption, category_of
     from AntSleap.ui.main_window_stage6_dependencies import *
 except ImportError:
+    from core.part_instances import caption, category_of
     from ui.main_window_stage6_dependencies import *
 
 
@@ -174,6 +176,7 @@ class MainWindowBlinkWorkflowMixin:
         if not context or not self.current_image:
             return
         child_part = context.get("child_part")
+        target = context.get("selected_part") or child_part
         parent_part = context.get("parent_part")
         parent_box = context.get("parent_box")
         self.log(tr("Running child auto-annotation for {0} via {1}.", self.current_lang).format(child_part, parent_part))
@@ -200,7 +203,7 @@ class MainWindowBlinkWorkflowMixin:
             if polygon and len(polygon) >= 3:
                 self.project.update_label(
                     self.current_image,
-                    child_part,
+                    target,
                     polygon,
                     self.desc_box.toPlainText(),
                     box=raw_box,
@@ -211,12 +214,12 @@ class MainWindowBlinkWorkflowMixin:
                 )
                 self.canvas.set_polygons(self.project.get_labels(self.current_image))
                 self._refresh_current_canvas_boxes()
-                self.log(tr("Generated child draft polygon for {0}.", self.current_lang).format(child_part))
+                self.log(tr("Generated child draft polygon for {0}.", self.current_lang).format(caption(target)))
             else:
-                existing_points = self.project.get_labels(self.current_image).get(child_part, [])
+                existing_points = self.project.get_labels(self.current_image).get(target, [])
                 self.project.update_label(
                     self.current_image,
-                    child_part,
+                    target,
                     existing_points,
                     self.desc_box.toPlainText(),
                     box=raw_box,
@@ -226,7 +229,7 @@ class MainWindowBlinkWorkflowMixin:
                     training_accepted_via="",
                 )
                 self._refresh_current_canvas_boxes()
-                self.log(tr("Route expert produced a child box for {0}; refine polygon manually.", self.current_lang).format(child_part))
+                self.log(tr("Route expert produced a child box for {0}; refine polygon manually.", self.current_lang).format(caption(target)))
             self.project.remember_blink_context_parent(child_part, parent_part, save=False)
             self._schedule_project_save()
             self._refresh_blink_refine_state()
@@ -281,29 +284,35 @@ class MainWindowBlinkWorkflowMixin:
                 continue
             labels = self.project.project_data.get("labels", {}).get(image_path, {})
             parts = labels.get("parts", {}) if isinstance(labels.get("parts", {}), dict) else {}
-            polygon = parts.get(child_part, [])
-            if not polygon or len(polygon) < 3:
+            targets = [key for key in parts if category_of(key) == child_part]
+            if not targets:
                 missing_polygon += 1
                 continue
-            loose_boxes = labels.get("shrink_loose_boxes", {}) if isinstance(labels.get("shrink_loose_boxes", {}), dict) else {}
-            loose_box = _clean_box(loose_boxes.get(child_part))
-            if not loose_box:
-                missing_loose_box += 1
-                continue
-            trajectories = labels.get("trajectories", {}) if isinstance(labels.get("trajectories", {}), dict) else {}
-            if child_part in trajectories:
-                existing_trajectory += 1
-                continue
-            parent_context = self._blink_parent_context_for_image(image_path, child_part, parent_part)
-            if not parent_context:
-                missing_parent_box += 1
-                continue
-            prepared.append({
-                "image_path": image_path,
-                "polygon": polygon,
-                "loose_box": loose_box,
-                "parent_context": parent_context,
-            })
+            for target in targets:
+                polygon = parts.get(target, [])
+                if not polygon or len(polygon) < 3:
+                    missing_polygon += 1
+                    continue
+                loose_boxes = labels.get("shrink_loose_boxes", {}) if isinstance(labels.get("shrink_loose_boxes", {}), dict) else {}
+                loose_box = _clean_box(loose_boxes.get(target))
+                if not loose_box:
+                    missing_loose_box += 1
+                    continue
+                trajectories = labels.get("trajectories", {}) if isinstance(labels.get("trajectories", {}), dict) else {}
+                if target in trajectories:
+                    existing_trajectory += 1
+                    continue
+                parent_context = self._blink_parent_context_for_image(image_path, child_part, parent_part)
+                if not parent_context:
+                    missing_parent_box += 1
+                    continue
+                prepared.append({
+                    "image_path": image_path,
+                    "contour_key": target,
+                    "polygon": polygon,
+                    "loose_box": loose_box,
+                    "parent_context": parent_context,
+                })
         return {
             "prepared": prepared,
             "missing_polygon": missing_polygon,
@@ -358,12 +367,13 @@ class MainWindowBlinkWorkflowMixin:
             return
         child_part = context.get("child_part")
         parent_part = context.get("parent_part")
-        polygon = self.project.get_labels(self.current_image).get(child_part, [])
+        target = context.get("selected_part") or child_part
+        polygon = self.project.get_labels(self.current_image).get(target, [])
         if not polygon or len(polygon) < 3:
             self._warn_blink_context(tr("Draw or confirm the child polygon before auto-shrink.", self.current_lang))
             return
         loose_boxes = self.project.get_shrink_loose_boxes(self.current_image) if hasattr(self.project, "get_shrink_loose_boxes") else {}
-        loose_box = _clean_box(loose_boxes.get(child_part) if isinstance(loose_boxes, dict) else None)
+        loose_box = _clean_box(loose_boxes.get(target) if isinstance(loose_boxes, dict) else None)
         if not loose_box:
             self._warn_blink_context(tr("Select Blink Shrink Start Box on the canvas toolbar and draw one around the child first.", self.current_lang))
             return
@@ -374,7 +384,7 @@ class MainWindowBlinkWorkflowMixin:
             refiner = BlinkRefiner(sam_model=sam_model, device=self.runtime_device)
             trajectory = self._generate_blink_shrink_for_image(
                 self.current_image,
-                child_part,
+                target,
                 polygon,
                 loose_box,
                 {
@@ -391,7 +401,7 @@ class MainWindowBlinkWorkflowMixin:
             self._schedule_project_save()
             self._refresh_current_canvas_boxes()
             self._refresh_blink_refine_state()
-            self.log(tr("Saved {0} shrink trajectory frames for {1}.", self.current_lang).format(len(trajectory), child_part))
+            self.log(tr("Saved {0} shrink trajectory frames for {1}.", self.current_lang).format(len(trajectory), caption(target)))
         except Exception as exc:
             self._warn_blink_context(tr("Auto-shrink failed: {0}", self.current_lang).format(str(exc)))
 
@@ -450,7 +460,7 @@ class MainWindowBlinkWorkflowMixin:
                 try:
                     trajectory = self._generate_blink_shrink_for_image(
                         item["image_path"],
-                        child_part,
+                        item.get("contour_key", child_part),
                         item["polygon"],
                         item["loose_box"],
                         item["parent_context"],

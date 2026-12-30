@@ -287,11 +287,12 @@ class DatasetExportThread(QThread):
     error_signal = Signal(str)
     finished_signal = Signal()
 
-    def __init__(self, project, output_dir, export_format, lang="en"):
+    def __init__(self, project, output_dir, export_format, lang="en", *, review_scope="confirmed"):
         super().__init__()
         self.project = project
         self.output_dir = output_dir
         self.export_format = export_format
+        self.review_scope = review_scope
         self.lang = lang
 
     def run(self):
@@ -299,12 +300,17 @@ class DatasetExportThread(QThread):
             self.progress_signal.emit(int(done), int(total), str(label or ""))
 
         try:
+            # Never mix a previous review export with a smaller, confirmed set.
+            if os.path.isdir(self.output_dir) and os.listdir(self.output_dir):
+                self.output_dir = tempfile.mkdtemp(
+                    prefix=f"{self.export_format}_{self.review_scope}_", dir=self.output_dir
+                )
             if self.export_format == "multimodal":
-                count = self.project.export_multimodal_dataset(self.output_dir, progress_callback=progress)
+                count = self.project.export_multimodal_dataset(self.output_dir, progress_callback=progress, review_scope=self.review_scope)
             elif self.export_format == "coco":
-                count = self.project.export_coco(self.output_dir, progress_callback=progress)
+                count = self.project.export_coco(self.output_dir, progress_callback=progress, review_scope=self.review_scope)
             else:
-                count = self.project.export_yolo(self.output_dir, progress_callback=progress)
+                count = self.project.export_yolo(self.output_dir, progress_callback=progress, review_scope=self.review_scope)
             if hasattr(self.project, "write_model_profile_export_summary"):
                 self.project.write_model_profile_export_summary(self.output_dir, export_format=self.export_format)
             self.success_signal.emit(int(count), self.output_dir, self.export_format)

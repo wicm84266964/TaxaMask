@@ -4,7 +4,13 @@ except ImportError:
     from ui.main_window_navigation_dependencies import *
 
 
-class MainWindowPartTreeMixin:
+from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtWidgets import QColorDialog, QMenu, QTreeWidgetItemIterator
+from .part_instance_controls import PartInstanceControlsMixin
+from .part_appearance import category_of, structure_color
+
+
+class MainWindowPartTreeMixin(PartInstanceControlsMixin):
     def _part_item_name(self, item):
         if item is None:
             return None
@@ -13,7 +19,8 @@ class MainWindowPartTreeMixin:
         return clean_name or None
 
     def _current_part_name(self):
-        return self._part_item_name(self.part_list.currentItem())
+        category = self._part_item_name(self.part_list.currentItem())
+        return self._selected_contour(category)
 
     def _workbench_parent_parts(self):
         project = getattr(self, "project", None)
@@ -32,11 +39,11 @@ class MainWindowPartTreeMixin:
         return parents
 
     def _is_parent_part(self, part_name):
-        clean_part = str(part_name or "").strip()
+        clean_part = category_of(str(part_name or "").strip())
         return bool(clean_part) and clean_part in set(self._workbench_parent_parts())
 
     def _part_tree_parent_for(self, part_name):
-        clean_part = str(part_name or "").strip()
+        clean_part = category_of(str(part_name or "").strip())
         if not clean_part or not hasattr(self, "part_list"):
             return None
 
@@ -59,10 +66,55 @@ class MainWindowPartTreeMixin:
                 return found_parent
         return None
 
+    def _choose_mask_color(self, name):
+        current = structure_color(name, self.project.project_data.get("mask_colors"))
+        title = tr("Mask color · {0}", self.current_lang).format(tr(name, self.current_lang))
+        chosen = QColorDialog.getColor(current, self, title)
+        if chosen.isValid():
+            self._apply_mask_color(name, None if chosen == structure_color(name) else chosen.name())
+
+    def _mask_color_menu(self, point):
+        item = self.part_list.itemAt(point)
+        name = self._part_item_name(item)
+        if not name:
+            return
+        menu = QMenu(self.part_list)
+        choose = menu.addAction(tr("Choose mask color…", self.current_lang))
+        reset = menu.addAction(tr("Restore default color", self.current_lang))
+        reset.setEnabled(name in self.project.project_data.get("mask_colors", {}))
+        action = menu.exec(self.part_list.viewport().mapToGlobal(point))
+        if action is choose:
+            self._choose_mask_color(name)
+        elif action is reset:
+            self._apply_mask_color(name, None)
+        menu.deleteLater()
+
+    def _apply_mask_color(self, name, color):
+        if not self.project.set_mask_color(name, color, save=False):
+            return
+        self._schedule_project_save(reason="mask_color")
+        self.canvas.set_mask_colors(self.project.project_data["mask_colors"])
+        iterator = QTreeWidgetItemIterator(self.part_list)
+        while iterator.value():
+            item = iterator.value()
+            if self._part_item_name(item) == name:
+                self._set_mask_swatch(item, name)
+            iterator += 1
+
+    def _set_mask_swatch(self, item, name):
+        swatch = QPixmap(16, 16)
+        swatch.fill(structure_color(name, self.project.project_data.get("mask_colors")))
+        item.setIcon(0, QIcon(swatch))
+
     def _append_part_tree_item(self, parent_item, text, part_name=None, tooltip=None):
         item = QTreeWidgetItem(parent_item) if parent_item is not None else QTreeWidgetItem(self.part_list)
         item.setText(0, text)
         item.setData(0, Qt.UserRole, part_name)
+        if part_name:
+            self._set_mask_swatch(item, part_name)
+            hint = tr("Click the swatch to change color. Right-click to reset.", self.current_lang)
+            tooltip = f"{tooltip}\n{hint}" if tooltip else hint
+            item.setData(0, Qt.UserRole + 1, text)
         if tooltip:
             item.setToolTip(0, tooltip)
         return item
@@ -118,6 +170,7 @@ class MainWindowPartTreeMixin:
         try:
             self.part_list.blockSignals(True)
             self.part_list.clear()
+            self.canvas.set_mask_colors(self.project.project_data.get("mask_colors", {}))
             groups = build_part_tree_groups(
                 self.project.project_data.get("taxonomy", []),
                 self.project.get_locator_scope(),
@@ -165,7 +218,7 @@ class MainWindowPartTreeMixin:
                     self._append_part_tree_item(group_item, tr(part_name, self.current_lang), part_name=part_name)
                 group_item.setExpanded(True)
 
-            selected = self._select_part_in_tree(previous_selection)
+            selected = self._select_part_in_tree(category_of(previous_selection))
             if not selected:
                 first_part_item = self._first_selectable_part_item()
                 if first_part_item is not None:
@@ -174,6 +227,7 @@ class MainWindowPartTreeMixin:
             self.part_list.blockSignals(False)
             self._refreshing_part_tree = False
 
+        self._sync_instance_controls(previous_selection)
         current_part = self._current_part_name()
         if current_part:
             self.canvas.set_active_part(current_part)
@@ -270,7 +324,7 @@ class MainWindowPartTreeMixin:
         }
 
     def rename_taxonomy_part(self):
-        old_name = self._current_part_name()
+        old_name = self._part_item_name(self.part_list.currentItem())
         if not old_name:
             return
         new_name, ok = QInputDialog.getText(
@@ -312,7 +366,7 @@ class MainWindowPartTreeMixin:
         self._refresh_blink_refine_state()
 
     def remove_taxonomy_part(self):
-        part_name = self._current_part_name()
+        part_name = self._part_item_name(self.part_list.currentItem())
         if not part_name:
             return
         if themed_yes_no_question(
@@ -349,6 +403,8 @@ class MainWindowPartTreeMixin:
             has_loaded_pixmap = bool(self.canvas.original_pixmap and not self.canvas.original_pixmap.isNull())
 
             self.current_image = p
+            if not same_image:
+                self._pending_contour = None
             labels = self.project.get_labels(p)
             manual_boxes = self.project.get_boxes(p)
             auto_boxes, vlm_boxes = self._auto_boxes_for_canvas(p)
@@ -365,18 +421,19 @@ class MainWindowPartTreeMixin:
                 self.genus_combo.setCurrentText(get_taxon(p))
             finally:
                 self.genus_combo.blockSignals(False)
+            if not same_image and hasattr(self, "instance_combo"):
+                self._sync_instance_controls(self._part_item_name(self.part_list.currentItem()))
+                self._activate_contour()
+                return
             self._refresh_blink_refine_state()
 
     def on_part_selected(self, curr, prev):
-        p = self._part_item_name(curr)
+        self._sync_instance_controls(self._part_item_name(curr))
+        p = self._current_part_name()
         if not p:
             self.canvas.set_active_part(None)
             self.desc_box.clear()
             self.log(tr("Select a specific structure before drawing.", self.current_lang))
             self._refresh_blink_refine_state()
             return
-        self.canvas.set_active_part(p)
-        self.update_db_description(p)
-        if self.check_morpho.isChecked():
-            self.update_measurements(p)
-        self._refresh_blink_refine_state()
+        self._activate_contour()

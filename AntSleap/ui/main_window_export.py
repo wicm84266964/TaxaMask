@@ -14,9 +14,9 @@ class MainWindowExportMixin:
             p, f = dlg.get_path(), dlg.get_format()
             if not p:
                 return
-            self._start_dataset_export(p, f)
+            self._start_dataset_export(p, f, review_scope=dlg.get_review_scope())
 
-    def _start_dataset_export(self, output_dir, export_format):
+    def _start_dataset_export(self, output_dir, export_format, *, review_scope="confirmed"):
         if getattr(self, "dataset_export_thread", None) is not None and self.dataset_export_thread.isRunning():
             QMessageBox.information(
                 self,
@@ -46,6 +46,7 @@ class MainWindowExportMixin:
             output_dir,
             export_format,
             lang=self.current_lang,
+            review_scope=review_scope,
         )
         thread = self.dataset_export_thread
         task_context = self._capture_project_task_context()

@@ -4105,11 +4105,13 @@ console.log(JSON.stringify({chinese, english, text, textWrites}));
             window.ensure_2d_stl_models_preloaded = lambda: None
             window.enter_image_workflow()
             project = window.project
-            project.create_project("rework", self.project_dir)
+            # macOS aliases /var to /private/var. Use the same paths as the project loader.
+            project_dir = self.project_dir.resolve()
+            project.create_project("rework", project_dir)
             project.project_data.update(taxonomy=["Eye"], image_groups={"custom_groups": [
                 {"id": "checking", "name": "Review"}, {"id": "rework", "name": "Another group"},
             ]})
-            paths = [str(self.project_dir / f"ant{x}.png") for x in range(4)]
+            paths = [str(project_dir / f"ant{x}.png") for x in range(4)]
             for path in paths:
                 Image.new("RGB", (100, 80), "green").save(path)
             project.add_images(paths, save=False)

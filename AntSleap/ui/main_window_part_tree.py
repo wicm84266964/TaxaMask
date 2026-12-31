@@ -235,6 +235,7 @@ class MainWindowPartTreeMixin(PartInstanceControlsMixin):
         else:
             self.canvas.set_active_part(None)
             self.desc_box.clear()
+            self.update_db_description(None)
         if hasattr(self, "blink_refine_panel"):
             self._refresh_blink_refine_state()
 
@@ -433,6 +434,7 @@ class MainWindowPartTreeMixin(PartInstanceControlsMixin):
         if not p:
             self.canvas.set_active_part(None)
             self.desc_box.clear()
+            self.update_db_description(None)
             self.log(tr("Select a specific structure before drawing.", self.current_lang))
             self._refresh_blink_refine_state()
             return

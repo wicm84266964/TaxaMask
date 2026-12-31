@@ -232,6 +232,10 @@ Use **New instance** for a second object of the same category. Use **Add fragmen
 
 The default export includes reviewed instances with all fragments confirmed. COCO keeps the fragments together. YOLO segmentation stores them on separate lines with a grouping record in `instances.json`. Explicit visibility decisions appear in `visibility.json`.
 
+Open **Trait review** in the 2D annotation sidebar to compare a selected outline with its source passage. Projects containing translations can show the original, Chinese, or both. Related passages and notes are separate from the direct evidence for a part.
+
+Press **F8** to move the current image into the **Rework** group and continue reviewing the source group. This keeps its existing annotations. Finish or cancel the current drawing before moving an image.
+
 ## Agent Center
 
 Open the resizable floating chat from a workbench to keep the image in view. It shares the home panel's conversation and unsent text. The black and gold theme is currently the only selectable theme.

@@ -1795,6 +1795,174 @@ console.log(JSON.stringify({chinese, english, text, textWrites}));
             window.hide()
             window.deleteLater()
 
+    def test_instance_buttons_keep_classic_theme_from_cold_start_into_workbench(self):
+        previous = self.app.property("activeTheme")
+        self.addCleanup(self.app.setProperty, "activeTheme", previous)
+        self.app.setProperty("activeTheme", None)
+        window = self._make_window()
+        try:
+            window.ensure_2d_stl_models_preloaded = lambda: None
+            window.ensure_sam_preloaded = lambda: None
+            self.assertEqual(window.current_theme, "classic_dark")
+            for stage in ("start", "workbench"):
+                if stage == "workbench":
+                    window.enter_image_workflow()
+                with self.subTest(stage=stage):
+                    for button in (window.btn_add_instance, window.btn_add_fragment):
+                        css = button.styleSheet()
+                        self.assertNotIn("qlineargradient", css)
+                        for color in ("#1c1c1c", "#242424", "#111111", "#9a9a9a"):
+                            self.assertIn(color, css)
+                    self.assertIn("#ff8585", window.btn_delete_instance.styleSheet())
+        finally:
+            window.hide()
+            window.deleteLater()
+
+    def test_trait_review_keeps_the_selected_contour_and_saved_text(self):
+        from copy import deepcopy
+        from PIL import Image
+
+        window = self._make_window()
+        try:
+            window.ensure_sam_preloaded = lambda: None
+            window.ensure_2d_stl_models_preloaded = lambda: None
+            window.enter_image_workflow()
+            project = window.project
+            project.create_project("traits", self.project_dir)
+            project.project_data.update(taxonomy=["Head", "Eye"], locator_scope=["Head"])
+            path = str(self.project_dir / "head.png")
+            Image.new("RGB", (100, 80), "green").save(path)
+            project.add_images([path], save=False)
+            for key in ("Head", "Eye", "Eye::2.1", "Eye::2.2"):
+                project.update_label(path, key, [[4, 4], [5, 25], [40, 25]], save=False)
+            original = "Head wider behind eyes."
+            zh = "头在眼后较宽。"
+            text = f"头部 1\nAntWiki Description · 物种参考 · 头正面\n{original}\n{zh}\n图中轮廓 · 待核\n轮廓略长。"
+            project.set_part_description(path, "Head", text, {
+                "type": "ant_traits_v1", "reference_url": "https://antwiki.org/wiki/Example"
+            }, save=False)
+            project.set_part_description(path, "Eye", "Unpaired <note>", save=False)
+            project.set_part_description(path, "Eye::2.2", "Saved", {
+                "trait_passages": [{"original": "Oval", "zh": "椭圆形"}, {"original": "Other"}]
+            }, save=False)
+            window.current_image = path
+            window.refresh_model_list = lambda: None
+            window.refresh_ui()
+            window._select_part_in_tree("Head")
+            saved = deepcopy(window._label_entry_for_image(path))
+            before = window.desc_box.toPlainText()
+            window.btn_trait_review.click()
+            review = window.trait_review
+            self.assertFalse(review.isHidden())
+            self.assertTrue(review.both.isChecked())
+            self.assertIn(zh, review.content.toPlainText())
+            review.original.click()
+            self.assertIn(original, review.content.toPlainText())
+            self.assertNotIn(zh, review.content.toPlainText())
+            self.assertFalse(review.source.isHidden())
+            review.chinese.click()
+            self.assertIn(zh, review.content.toPlainText())
+            self.assertNotIn(original, review.content.toPlainText())
+            self.assertEqual(window.desc_box.toPlainText(), before)
+            self.assertEqual(window._current_part_name(), "Head")
+            review.choices.setCurrentIndex(review.choices.findData("Eye::2.2"))
+            self.assertEqual(window.canvas.current_tool_part, "Eye::2.2")
+            self.assertIn("椭圆形", review.content.toPlainText())
+            self.assertIn("Other", review.content.toPlainText())
+            self.assertTrue(review.source.isHidden())
+            review.original.click()
+            self.assertIn("Oval", review.content.toPlainText())
+            window._select_canvas_contour("Eye")
+            self.assertEqual(review.choices.currentData(), "Eye")
+            self.assertIn("Unpaired <note>", review.content.toPlainText())
+            self.assertNotIn("Oval", review.content.toPlainText())
+            review.back.click()
+            self.assertTrue(review.isHidden())
+            self.assertFalse(window.metadata_panel.isHidden())
+            self.assertEqual(window._label_entry_for_image(path), saved)
+        finally:
+            window.hide()
+            window.deleteLater()
+
+    def test_antwiki_original_in_editor_and_optional_details_in_review(self):
+        from PySide6.QtCore import QUrl
+        from PIL import Image
+        window = self._make_window()
+        try:
+            window.ensure_sam_preloaded = lambda: None
+            window.ensure_2d_stl_models_preloaded = lambda: None
+            window.enter_image_workflow()
+            project = window.project
+            project.create_project("passages", self.project_dir)
+            project.project_data.update(taxonomy=["Head", "Eye"], locator_scope=["Head"])
+            path = str(self.project_dir / "worker.png")
+            Image.new("RGB", (120, 80), "green").save(path)
+            project.add_images([path], save=False)
+            raw = "Head broad."
+            source = "Worker. " + raw + " Surface shiny."
+            project.set_taxon(path, "Test species", taxon_metadata={
+                "antwiki_review": {"sections": {"Description": source},
+                                   "translations_zh": {"Description": [[0, 19, "工蚁头宽。"], [20, 34, "表面有光泽。"]]}}
+            }, save=False)
+            passage = dict(section="Description", original=raw, zh="头宽。", start=8, end=19)
+            for key in ("Head", "Eye"):
+                project.update_label(path, key, [[4, 4], [5, 25], [40, 25]], save=False)
+                meta = dict(type="ant_traits_v2", observed="Shape", annotation_note="Drawing note",
+                            trait_passages=[passage] if key == "Head" else [],
+                            parent_passages=[] if key == "Head" else [passage],
+                            clues=[dict(section="Description", original="Surface shiny.", zh="表面有光泽。", start=20, end=34)])
+                project.set_part_description(path, key, raw if key == "Head" else "", meta, save=False)
+            window.current_image = path
+            window.refresh_model_list = lambda: None
+            window.refresh_ui()
+            window._select_part_in_tree("Head")
+            window.current_lang = "zh"
+            window.update_db_description("Head")
+            self.assertEqual(window.desc_box.toPlainText(), "头宽。")
+            self.assertEqual(window._annotation_description_text(), raw)
+            window.btn_trait_review.click()
+            review = window.trait_review
+            plain = review.content.toPlainText
+            self.assertIn(raw, plain())
+            self.assertIn("头宽。", plain())
+            self.assertNotIn("Drawing note", plain())
+            review.content.anchorClicked.emit(QUrl("review:passage0"))
+            self.assertIn("Worker.", plain())
+            review.content.anchorClicked.emit(QUrl("review:passage0"))
+            self.assertNotIn("Worker.", plain())
+            review.content.anchorClicked.emit(QUrl("review:clues"))
+            self.assertIn("Surface shiny.", plain())
+            review.content.anchorClicked.emit(QUrl("review:notes"))
+            self.assertIn("Drawing note", plain())
+            review.content.anchorClicked.emit(QUrl("review:Description"))
+            self.assertIn("Worker. Head broad.", plain())
+            review.chinese.click()
+            self.assertIn("表面有光泽。", plain())
+            self.assertIn("工蚁头宽。", plain())
+            self.assertNotIn("Surface shiny.", plain())
+            self.assertNotIn(raw, plain())
+            review.original.click()
+            self.assertIn(source, plain())
+            review.both.click()
+            window._select_canvas_contour("Eye")
+            self.assertFalse(review.expanded)
+            self.assertNotIn(raw, plain())
+            self.assertFalse(window.desc_box.toPlainText())
+            self.assertTrue(window.desc_box.placeholderText())
+            review.content.anchorClicked.emit(QUrl("review:parent"))
+            self.assertIn(raw, plain())
+            review.back.click()
+            project.save_project()
+            project.load_project(project.current_project_path)
+            self.assertEqual(project.get_part_description(path, "Head"), raw)
+            self.assertEqual(project.get_part_description(path, "Eye"), "")
+            self.assertEqual(project.get_description_source(path, "Eye")["annotation_note"], "Drawing note")
+            entry = window._label_entry_for_image(path)
+            self.assertEqual(entry["taxon_metadata"]["antwiki_review"]["sections"]["Description"], source)
+        finally:
+            window.hide()
+            window.deleteLater()
+
     def test_parent_masks_and_visibility_on_the_workbench(self):
         from PIL import Image
         window = self._make_window()
@@ -3923,6 +4091,77 @@ console.log(JSON.stringify({chinese, english, text, textWrites}));
         finally:
             window.deleteLater()
 
+    def test_rework_shortcut_keeps_annotations_and_advances_in_source_group(self):
+        from copy import deepcopy
+        from PIL import Image
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from AntSleap.core.project import ProjectManager
+
+        window = self._make_window()
+        try:
+            window.refresh_model_list = lambda: None
+            window.ensure_sam_preloaded = lambda: None
+            window.ensure_2d_stl_models_preloaded = lambda: None
+            window.enter_image_workflow()
+            project = window.project
+            # macOS aliases /var to /private/var. Use the same paths as the project loader.
+            project_dir = self.project_dir.resolve()
+            project.create_project("rework", project_dir)
+            project.project_data.update(taxonomy=["Eye"], image_groups={"custom_groups": [
+                {"id": "checking", "name": "Review"}, {"id": "rework", "name": "Another group"},
+            ]})
+            paths = [str(project_dir / f"ant{x}.png") for x in range(4)]
+            for path in paths:
+                Image.new("RGB", (100, 80), "green").save(path)
+            project.add_images(paths, save=False)
+            for path in paths:
+                project.set_image_provenance(path, {"manual_image_group": "checking", "specimen_code": "ant"}, save=False)
+                project.update_label(path, "Eye", [[4, 5], [17, 6], [6, 16]], description_text="Eye surface",
+                                     training_source="external_model_prediction", training_review_status="draft",
+                                     training_accepted_via="", save=False)
+            project.save_project()
+            window.current_image = paths[0]
+            window.refresh_ui()
+            window.refresh_file_list()
+            window.show()
+            window.activateWindow()
+            window.file_list.setFocus()
+            self.app.processEvents()
+            self.assertFalse(window.shortcut_rework.autoRepeat())
+            before = deepcopy(project.project_data["labels"])
+            window.canvas.is_drawing = True
+            window.btn_rework_image.click()
+            self.assertFalse(window._rework_group_id())
+            window.canvas.is_drawing = False
+            QTest.keyClick(window.file_list, Qt.Key_F8)
+            self.app.processEvents()
+            group = window._rework_group_id()
+            self.assertEqual(group, "rework_2")
+            self.assertEqual(window.current_image, paths[1])
+            self.assertEqual(window._project_image_groups()[group], paths[:1])
+            window.change_language("zh")
+            self.assertIn("重做分组", window.btn_rework_image.text())
+            window.btn_rework_image.click()
+            self.assertEqual(window.current_image, paths[2])
+            window._move_to_rework(paths[2:])
+            self.assertEqual(window.current_image, paths[2])
+            self.assertFalse(window.btn_rework_image.isEnabled())
+            self.assertEqual(project.project_data["labels"], before)
+            self.assertEqual(window._project_image_groups()[group], paths)
+            self.assertTrue(window.project_save_pending)
+            window._flush_pending_project_save(force=True)
+            restored = ProjectManager()
+            restored.load_project(project.current_project_path)
+            for path in paths:
+                self.assertEqual(restored.get_image_provenance(path)["manual_image_group"], group)
+                self.assertEqual(restored.get_image_provenance(path)["specimen_code"], "ant")
+                self.assertEqual(restored.get_labels(path), before[path]["parts"])
+                self.assertEqual(restored.project_data["labels"][path]["descriptions"], before[path]["descriptions"])
+        finally:
+            window.hide()
+            window.deleteLater()
+
     def test_custom_image_group_can_collect_images_and_feed_vlm_scope(self):
         window = self._make_window()
         try:
@@ -4070,6 +4309,7 @@ console.log(JSON.stringify({chinese, english, text, textWrites}));
             root_menu = captured_menus[0]
             top_level_actions = [text for kind, text, _menu in root_menu.entries if kind == "action"]
             self.assertIn("New Image Group", top_level_actions)
+            self.assertIn("Move selection to Rework", top_level_actions)
             move_menu = next(menu for kind, text, menu in root_menu.entries if kind == "menu" and text == "Move to Image Group")
             move_actions = [text for kind, text, _menu in move_menu.entries if kind == "action"]
             self.assertNotIn("New Image Group", move_actions)

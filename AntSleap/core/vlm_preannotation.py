@@ -11,6 +11,7 @@ from typing import Any
 
 import requests
 from PIL import Image, ImageDraw, ImageFont
+from .ant_part_names import ANT_PART_ENGLISH
 
 
 VLM_PREANNOTATION_SCHEMA_VERSION = "taxamask-vlm-first-mile-v1"
@@ -25,25 +26,26 @@ DEFAULT_VLM_PROMPT_PROFILE = {
     "display_name": "Ant taxonomy default",
     "taxon_context": "蚂蚁分类学形态图像，通常包含单只蚂蚁或裁剪后的蚂蚁局部视图。",
     "body_focus_rules": (
-        "标 Head、Mesosoma、Gaster 等主部位时，只标对应的身体主体。触角、柄节、足、长上颚、毛刺或其他细长附属结构"
+        "标 Head、Mesosoma、Gaster 等主部位时，只标对应的身体主体。触角、柄节、足、长大颚、毛刺或其他细长附属结构"
         "容易把框拖大，除非它们本身就是当前目标结构，否则不要让这些结构决定主部位框的边界。"
     ),
     "part_anchor_rules": (
         "先判断蚂蚁的前后轴，再画框。不要假设图片左侧、右侧、上方或下方一定是头部；"
-        "必须根据触角、复眼、上颚/口器、腹柄节和膨腹部判断。\n"
-        "- Head/头部：必须定位在有触角、复眼、上颚/口器的一端；框 Head 时只覆盖头壳/头部主体，"
+        "必须根据触角、复眼、大颚/口器、腹柄节和腹膨部判断。\n"
+        "- Head/头部：必须定位在有触角、复眼、大颚/口器的一端；框 Head 时只覆盖头壳/头部主体，"
         "不要因为触角、柄节或其他细长附属结构伸出而把框拉大；不要把腹端或尾端当作头部。\n"
-        "- Mesosoma/中躯：位于 Head 与腹柄节之间，通常连接足和胸部背板；框 Mesosoma 时只覆盖胸部/中躯主体，"
-        "不要把足、足基部以外的细长腿段或背景一起框入；不要把膨大的腹部当作中躯。\n"
-        "- Gaster/腹部/尾部：是腹柄节或后腹柄节之后的膨大后腹部，也可被模型称为 abdomen/tail；"
-        "框 Gaster 时只覆盖膨腹部主体，不要把腹柄节、后腹柄节、足或背景一起框入；不要把头端当作 Gaster。\n"
+        "- Mesosoma/中躯位于 Head 与腹柄节之间，含并胸腹节及前胸背板（Pronotum）。"
+        "不要把足、基节或背景一起框入。\n"
+        "- Gaster/腹膨部位于最后一个腰节之后，也可被模型称为 abdomen/tail。"
+        "框 Gaster 时只覆盖腹膨部主体，排除腹柄节、后腹柄节、足和背景。\n"
         "- Petiole/腹柄节：位于 Mesosoma 与 Gaster 之间的窄连接节，框要小而集中。\n"
         "- Postpetiole/后腹柄节：位于 Petiole 与 Gaster 之间的第二个窄连接节，只在清楚可见时标出。\n"
         "- Eye/复眼：位于 Head 上，通常是头侧深色圆/椭圆结构；不要把体表斑点或背景当作眼。\n"
-        "- Mandible/上颚：位于 Head 前端口器区域，通常成对伸出；不要把触角或足当作上颚。\n"
-        "- Antenna/Scape/触角/柄节：从 Head 前端伸出，细长；Scape 是触角基部较长的一节。"
+        "- 大颚（Mandible）位于头部口器区域，通常成对伸出。\n"
+        "- 触角（Antenna）含柄节。触角柄节基部（Scape base）仅含柄节近头端的关节与短颈。\n"
+        "- 足（Leg）与中躯相接的第一节为基节（Coxa）。跗节（Tarsus）起于胫跗关节远端。"
     ),
-    "extra_instructions": "如果模型内部使用了“尾部/abdomen/tail”等叫法，最终 part 仍必须写成目标列表中的 Gaster。",
+    "extra_instructions": "最终 part 必须照录目标列表中的完整名称，保留括号和英文。",
 }
 
 COMMON_ANT_FIRST_MILE_PARTS = [
@@ -118,6 +120,7 @@ PART_SYNONYMS = {
     "后腹": "Gaster",
     "后腹部": "Gaster",
     "膨腹部": "Gaster",
+    "腹膨部": "Gaster",
     "腹端": "Gaster",
     "gaster": "Gaster",
     "abdomen": "Gaster",
@@ -155,6 +158,12 @@ PART_SYNONYMS = {
     "触角柄节": "Scape",
     "scape": "Scape",
     "antennalscape": "Scape",
+    "足": "Leg", "leg": "Leg",
+    "跗节": "Tarsus", "足跗节": "Tarsus", "tarsus": "Tarsus",
+    "触角柄节基部": "Scape base", "触角基部": "Scape base", "scapebase": "Scape base",
+    "antennabase": "Scape base", "antennalbase": "Scape base",
+    "基节": "Coxa", "足基部": "Coxa", "coxa": "Coxa", "legbase": "Coxa",
+    "前胸背板": "Pronotum", "pronotum": "Pronotum",
 }
 
 
@@ -171,6 +180,7 @@ def _normalize_name(value: Any) -> str:
 
 def _canonical_part_name(value: Any) -> str:
     text = str(value or "").strip()
+    text = ANT_PART_ENGLISH.get(text, text)
     if not text:
         return ""
     return (

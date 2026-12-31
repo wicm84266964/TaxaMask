@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from collections import OrderedDict
 
-from PySide6.QtWidgets import QApplication
-
 try:
     from AntSleap.core.tif_backend import DEFAULT_TIF_BACKEND_CONFIG, sanitize_tif_backend_config
     from AntSleap.core.tif_project import TifProjectManager
@@ -15,7 +13,7 @@ try:
     from AntSleap.services.tif_task_manager import TifTaskManager
     from AntSleap.services.tif_truth_promotion_service import TifTruthPromotionService
     from AntSleap.services.tif_volume_preview_service import TifVolumePreviewService
-    from AntSleap.ui.style import normalize_theme
+    from AntSleap.ui.style import _resolve_widget_theme
     from AntSleap.ui.tif_agent_context import TifAgentContextBuilder
     from AntSleap.ui.tif_annotation_workflow_controller import TifAnnotationWorkflowController
     from AntSleap.ui.tif_backend_panel_controller import TifBackendPanelController
@@ -45,7 +43,7 @@ except ModuleNotFoundError as exc:
     from services.tif_task_manager import TifTaskManager
     from services.tif_truth_promotion_service import TifTruthPromotionService
     from services.tif_volume_preview_service import TifVolumePreviewService
-    from ui.style import normalize_theme
+    from ui.style import _resolve_widget_theme
     from ui.tif_agent_context import TifAgentContextBuilder
     from ui.tif_annotation_workflow_controller import TifAnnotationWorkflowController
     from ui.tif_backend_panel_controller import TifBackendPanelController
@@ -77,10 +75,7 @@ class TifWorkbenchShell:
         workbench.project = project_manager or TifProjectManager()
         workbench.lang = lang
         workbench.config_manager = config_manager
-        parent_theme = getattr(parent, "current_theme", None) if parent is not None else None
-        application = QApplication.instance()
-        app_theme = application.property("activeTheme") if isinstance(application, QApplication) else None
-        workbench.current_theme = normalize_theme(parent_theme or app_theme or "dark")
+        workbench.current_theme = _resolve_widget_theme(parent)
         config = config_manager.get("tif_backend", DEFAULT_TIF_BACKEND_CONFIG) if config_manager is not None else DEFAULT_TIF_BACKEND_CONFIG
         workbench.backend_config = sanitize_tif_backend_config(config)
         workbench.selection_controller = TifSelectionController()

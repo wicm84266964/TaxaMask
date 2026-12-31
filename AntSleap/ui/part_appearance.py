@@ -7,8 +7,10 @@ from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem,
 
 try:
     from AntSleap.core.part_instances import category_of
+    from AntSleap.core.ant_part_names import ANT_PART_ENGLISH
 except ImportError:
     from core.part_instances import category_of
+    from core.ant_part_names import ANT_PART_ENGLISH
 
 # Three-view morphology palette. Custom names get a repeatable color,
 # independent of the image, the position in the tree and the review state.
@@ -25,7 +27,7 @@ _PALETTE = {
         ("#8756CD", ("大颚", "大腭", "mandible")),
         ("#87B949", ("足", "leg")),
         ("#31D3E9", ("足跗节", "跗节", "tarsus")),
-        ("#FAAC3A", ("触角基部", "antenna base", "antenna_base")),
+        ("#FAAC3A", ("触角柄节基部", "触角基部", "scape base", "antenna base", "antenna_base")),
         ("#B84932", ("足基部（基节）", "足基部", "基节", "leg base", "leg_base", "coxa")),
         ("#6870CB", ("前胸背板", "pronotum")),
     )
@@ -37,7 +39,7 @@ def structure_color(key, overrides=None):
     category = category_of(key)
     if overrides and category in overrides:
         return QColor(overrides[category])
-    name = category.casefold()
+    name = ANT_PART_ENGLISH.get(category, category).casefold()
     if name in _PALETTE:
         return QColor(_PALETTE[name])
     seed = crc32(name.encode("utf-8"))

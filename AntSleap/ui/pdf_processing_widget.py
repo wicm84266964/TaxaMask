@@ -1,7 +1,7 @@
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QLineEdit, QPushButton, 
                                QFileDialog, QTextEdit, QProgressBar, QGroupBox, QCheckBox, QMessageBox, 
                                QTabWidget, QDialog, QTableWidget, QTableWidgetItem, QHeaderView, QSplitter, 
-                               QScrollArea, QComboBox, QApplication, QStackedWidget, QListWidget, QListWidgetItem,
+                               QScrollArea, QComboBox, QStackedWidget, QListWidget, QListWidgetItem,
                                QListView, QButtonGroup, QRadioButton, QAbstractItemView)
 from PySide6.QtCore import QThread, Signal, Qt, QSize
 from PySide6.QtGui import QPixmap, QImage, QIntValidator, QDoubleValidator, QIcon
@@ -32,6 +32,7 @@ from .style import (
     BUTTON_ROLE_RUN,
     BUTTON_ROLE_STOP,
     DIALOG_ACTION_BUTTON_EXTRAS,
+    _resolve_widget_theme,
     apply_theme_button_style,
     apply_semantic_button_style,
     apply_surface_role,
@@ -134,21 +135,6 @@ load_figure_profile, normalize_figure_profile, profile_display_name = _load_figu
     part_description_profile_display_name,
 ) = _load_part_description_profile_dependencies()
 
-
-def _resolve_active_theme(parent=None) -> str:
-    current = parent
-    while current is not None:
-        theme = getattr(current, "current_theme", None)
-        if isinstance(theme, str) and theme.strip():
-            return normalize_theme(theme.strip())
-        parent_widget = getattr(current, "parentWidget", None)
-        current = parent_widget() if callable(parent_widget) else None
-    app = QApplication.instance()
-    if app is not None:
-        app_theme = app.property("activeTheme")
-        if isinstance(app_theme, str) and app_theme.strip():
-            return normalize_theme(app_theme.strip())
-    return normalize_theme("dark")
 
 # --- Localization ---
 TRANSLATIONS = {
@@ -1808,7 +1794,7 @@ class ScreenerConfigDialog(QDialog):
         self.is_default = is_default # If true, prevent overwrite
         self.lang = lang
         self.current_mode = current_mode
-        self.current_theme = _resolve_active_theme(parent)
+        self.current_theme = _resolve_widget_theme(parent)
         self.save_action = None # 'new' or 'overwrite'
         self.setWindowTitle(self.tr("Advanced Logic Settings"))
         self.resize(800, 750)
@@ -1983,7 +1969,7 @@ class FigureProfileDialog(QDialog):
         self.profile_name = profile_name
         self.is_default = is_default
         self.lang = lang
-        self.current_theme = _resolve_active_theme(parent)
+        self.current_theme = _resolve_widget_theme(parent)
         self.save_action = None
         self.setWindowTitle(self.tr("Advanced Figure Settings"))
         self.resize(850, 760)
@@ -2061,7 +2047,7 @@ class PartDescriptionProfileDialog(QDialog):
         self.profile_name = profile_name
         self.is_default = is_default
         self.lang = lang
-        self.current_theme = _resolve_active_theme(parent)
+        self.current_theme = _resolve_widget_theme(parent)
         self.save_action = None
         self.setWindowTitle(self.tr("Advanced Part Description Settings"))
         self.resize(850, 760)
@@ -2761,7 +2747,7 @@ class PdfProcessingWidget(QWidget):
     def __init__(self, current_lang="en", parent=None):
         super().__init__(parent)
         self.current_lang = current_lang
-        self.current_theme = "dark"
+        self.current_theme = _resolve_widget_theme(parent)
         # Directory for multiple profiles
         self.configs_dir = os.path.join(os.path.dirname(__file__), '..', '..', 'screener_configs')
         if not os.path.exists(self.configs_dir):
@@ -3570,18 +3556,18 @@ class PdfProcessingWidget(QWidget):
         dialog.setInformativeText(self._translated_text("Continue with extraction anyway?"))
         continue_button = dialog.addButton(self._translated_text("Continue"), QMessageBox.ButtonRole.AcceptRole)
         cancel_button = dialog.addButton(self._translated_text("Cancel"), QMessageBox.ButtonRole.RejectRole)
-        dialog.setStyleSheet(get_theme_stylesheet(getattr(self, "current_theme", "dark")))
+        dialog.setStyleSheet(get_theme_stylesheet(self.current_theme))
         apply_theme_button_style(
             continue_button,
             BUTTON_ROLE_RUN,
             DIALOG_ACTION_BUTTON_EXTRAS,
-            getattr(self, "current_theme", "dark"),
+            self.current_theme,
         )
         apply_theme_button_style(
             cancel_button,
             BUTTON_ROLE_STOP,
             DIALOG_ACTION_BUTTON_EXTRAS,
-            getattr(self, "current_theme", "dark"),
+            self.current_theme,
         )
         dialog.setDefaultButton(continue_button)
         dialog.setEscapeButton(cancel_button)

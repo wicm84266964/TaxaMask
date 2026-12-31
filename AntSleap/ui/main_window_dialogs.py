@@ -34,6 +34,7 @@ try:
         BUTTON_ROLE_NEUTRAL,
         BUTTON_ROLE_RUN,
         BUTTON_ROLE_STOP,
+        _resolve_widget_theme,
         apply_semantic_button_style,
         apply_theme_button_style,
         apply_theme_dialog_button_box_style,
@@ -54,6 +55,7 @@ except ImportError:
         BUTTON_ROLE_NEUTRAL,
         BUTTON_ROLE_RUN,
         BUTTON_ROLE_STOP,
+        _resolve_widget_theme,
         apply_semantic_button_style,
         apply_theme_button_style,
         apply_theme_dialog_button_box_style,
@@ -140,7 +142,7 @@ class BlinkEntryDialog(QDialog):
     def __init__(self, image_path, taxonomy, selected_part, roi_candidates, parent=None, lang="en", remembered_parent_map=None):
         super().__init__(parent)
         self.lang = lang
-        self.current_theme = getattr(parent, "current_theme", "dark")
+        self.current_theme = _resolve_widget_theme(parent)
         self.remembered_parent_map = dict(remembered_parent_map or {})
         self.setWindowTitle(tr("Enter Child Expert Session", self.lang))
         self.setModal(True)
@@ -247,7 +249,7 @@ class LiteratureDescriptionDialog(QDialog):
     ):
         super().__init__(parent)
         self.lang = lang
-        self.current_theme = getattr(parent, "current_theme", "dark")
+        self.current_theme = _resolve_widget_theme(parent)
         self.db_path = str(db_path or "")
         self.context = dict(context or {})
         self.image_path = str(image_path or "")

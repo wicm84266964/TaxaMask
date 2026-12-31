@@ -155,7 +155,7 @@ class MainWindowAnnotationMixin:
         self.sam_busy = True
         self.pending_sam_part = part
         self.pending_sam_image = self.current_image
-        self.pending_sam_description = self.desc_box.toPlainText()
+        self.pending_sam_description = self._annotation_description_text()
         self.pending_sam_project_context = self._capture_project_task_context()
         return self.current_image, part
 
@@ -197,7 +197,7 @@ class MainWindowAnnotationMixin:
                 self.current_image,
                 part,
                 existing_points,
-                self.desc_box.toPlainText(),
+                self._annotation_description_text(),
                 box=clean_box,
                 save=False,
             )
@@ -361,7 +361,7 @@ class MainWindowAnnotationMixin:
             else:
                 if description_text is None and hasattr(self, "instance_combo") and p != self._current_part_name():
                     description_text = self.project.get_part_description(target_image, p)
-                label_description = self.desc_box.toPlainText() if description_text is None else str(description_text)
+                label_description = self._annotation_description_text() if description_text is None else str(description_text)
                 if label_description.strip() == "Auto-Annotated":
                     label_description = ""
                 self.project.update_label(target_image, p, pts, label_description, box=box, save=False)

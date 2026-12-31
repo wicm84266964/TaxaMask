@@ -46,6 +46,7 @@ except ModuleNotFoundError as exc:
 else:
     import AntSleap.main as main_module
     import AntSleap.ui.main_window_annotation as annotation_module
+    from AntSleap.ui.main_window_literature_bridge import MainWindowLiteratureBridgeMixin
     import AntSleap.ui.main_window_blink_workflow as blink_workflow_module
     import AntSleap.ui.main_window_image_navigation as image_navigation_module
     import AntSleap.ui.main_window_model_management as model_management_module
@@ -4901,7 +4902,7 @@ class UiPolishScopeTests(unittest.TestCase):
                 self.loaded_decoder_identity = {}
                 self.model_loaded.emit()
 
-        class ReloadHarness(annotation_module.MainWindowAnnotationMixin, QObject):
+        class ReloadHarness(annotation_module.MainWindowAnnotationMixin, MainWindowLiteratureBridgeMixin, QObject):
             sam_base_reload_requested = Signal()
             sam_box_requested = Signal(str, float, float, float, float)
 
@@ -4921,8 +4922,9 @@ class UiPolishScopeTests(unittest.TestCase):
                 self.desc_box = type(
                     "DescriptionStub",
                     (),
-                    {"toPlainText": lambda _self: "head description"},
+                    {"toPlainText": lambda _self: "头部描述"},
                 )()
+                self._description_preview = ("头部描述", "head description")
 
             def log(self, message):
                 self.logs.append(str(message))
@@ -4978,6 +4980,7 @@ class UiPolishScopeTests(unittest.TestCase):
             harness.sam_base_reload_pending = False
             harness._request_sam_box(1, 2, 10, 12)
             self.assertEqual(box_spy.count(), 1)
+            self.assertEqual(harness.pending_sam_description, "head description")
             self.assertTrue(harness.sam_busy)
             harness.sam_busy = False
 

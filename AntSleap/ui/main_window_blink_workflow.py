@@ -205,7 +205,7 @@ class MainWindowBlinkWorkflowMixin:
                     self.current_image,
                     target,
                     polygon,
-                    self.desc_box.toPlainText(),
+                    self._annotation_description_text(),
                     box=raw_box,
                     save=False,
                     training_source="blink_expert",
@@ -221,7 +221,7 @@ class MainWindowBlinkWorkflowMixin:
                     self.current_image,
                     target,
                     existing_points,
-                    self.desc_box.toPlainText(),
+                    self._annotation_description_text(),
                     box=raw_box,
                     save=False,
                     training_source="blink_expert",
@@ -345,7 +345,7 @@ class MainWindowBlinkWorkflowMixin:
         if best_box:
             description = ""
             if self.current_image and self._same_project_image_path(image_path, self.current_image):
-                description = self.desc_box.toPlainText()
+                description = self._annotation_description_text()
             else:
                 descriptions = self.project.project_data.get("labels", {}).get(image_path, {}).get("descriptions", {})
                 if isinstance(descriptions, dict):

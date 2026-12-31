@@ -92,6 +92,7 @@ from .style import (
     SURFACE_ROLE_PANEL,
     SURFACE_ROLE_RAISED,
     SURFACE_ROLE_SUBTLE,
+    _resolve_widget_theme,
     apply_theme_dialog_button_box_style,
     apply_theme_button_style,
     apply_semantic_button_style,
@@ -914,7 +915,7 @@ class BucketDeletePreviewDialog(QDialog):
     def __init__(self, parent, *, title, body_text, cleanup_label, cleanup_checked=True, lang="en"):
         super().__init__(parent)
         self.lang = lang
-        self.current_theme = getattr(parent, "current_theme", "dark")
+        self.current_theme = _resolve_widget_theme(parent)
         self.setModal(True)
         self.setWindowTitle(title)
         self.resize(700, 520)
@@ -964,7 +965,7 @@ class BucketDeleteTypeConfirmDialog(QDialog):
         super().__init__(parent)
         self.lang = lang
         self.expected_text = str(expected_text or "")
-        self.current_theme = getattr(parent, "current_theme", "dark")
+        self.current_theme = _resolve_widget_theme(parent)
         self.setModal(True)
         self.setWindowTitle(title)
         self.resize(420, 160)
@@ -1046,7 +1047,7 @@ class BlinkLabWidget(QWidget):
         self.engine = engine
         self.pm = project_manager
         self.lang = lang
-        self.current_theme = "dark"
+        self.current_theme = _resolve_widget_theme(parent)
         self.default_training_epochs = self._clamp_training_value(blink_epochs, 1, 500, 5)
         self.default_training_batch = self._clamp_training_value(blink_batch, 1, 64, 2)
         self.default_learning_rate = self._coerce_float(blink_lr, 1e-3)

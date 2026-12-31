@@ -306,13 +306,13 @@ class VlmPreannotationTests(unittest.TestCase):
         self.assertIn("不要把明显无关的大面积背景纳入框内", prompt)
         self.assertIn("只标对应的身体主体", prompt)
         self.assertIn("不要因为触角、柄节", prompt)
-        self.assertIn("不要把足、足基部以外的细长腿段", prompt)
+        self.assertIn("不要把足、基节或背景", prompt)
         self.assertIn("不要让这些结构决定主部位框的边界", prompt)
         self.assertNotIn("宽松粗定位", prompt)
         self.assertIn("类群方向与结构锚点规则", prompt)
         self.assertIn("先判断蚂蚁的前后轴", prompt)
         self.assertIn("不要假设图片左侧、右侧、上方或下方一定是头部", prompt)
-        self.assertIn("触角、复眼、上颚/口器", prompt)
+        self.assertIn("触角、复眼、大颚/口器", prompt)
         self.assertIn("abdomen/tail", prompt)
         self.assertNotIn("细网格", prompt)
 
@@ -342,7 +342,21 @@ class VlmPreannotationTests(unittest.TestCase):
         self.assertIn("bbox_grid_xyxy", prompt)
         self.assertIn('"detections"', prompt)
         self.assertNotIn("先判断蚂蚁的前后轴", prompt)
-        self.assertNotIn("腹柄节和膨腹部判断", prompt)
+        self.assertNotIn("腹柄节和腹膨部判断", prompt)
+
+    def test_bilingual_ant_targets_keep_the_project_label(self):
+        from AntSleap.core.ant_part_names import ANT_PART_NAMES
+
+        names = list(ANT_PART_NAMES.values())
+        self.assertEqual(len(set(names)), 13)
+        for en, name in ANT_PART_NAMES.items():
+            for alias in (name, en, name.split("（")[0]):
+                self.assertEqual(resolve_part_name(alias, names), name)
+        self.assertEqual(resolve_part_name("上颚", names), "大颚（Mandible）")
+        self.assertEqual(resolve_part_name("胸部", names), "中躯（Mesosoma）")
+        self.assertEqual(resolve_part_name("足基部", names), "基节（Coxa）")
+        self.assertEqual(resolve_part_name("触角基部", names), "触角柄节基部（Scape base）")
+        self.assertIsNone(resolve_part_name("Scape", names))
 
     def test_tail_and_abdomen_aliases_resolve_to_gaster(self):
         targets = ["Head", "Mesosoma", "Gaster"]

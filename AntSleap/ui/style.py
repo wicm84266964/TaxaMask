@@ -194,7 +194,7 @@ def get_theme_config(theme: str = "dark") -> ThemeConfig:
     }
 
 
-def get_button_style_for_theme(role: str, extras: str = "", theme: str = "dark") -> str:
+def get_button_style_for_theme(role: str, extras: str = "", theme: str = THEME_CLASSIC_DARK) -> str:
     theme = normalize_theme(theme)
     c = get_theme_config(theme)
     is_light = theme == THEME_LIGHT
@@ -308,20 +308,21 @@ def _merge_button_extras(base_extras: str = "", extras: str = "") -> str:
     return base_clean or extras_clean
 
 
-def apply_theme_button_style(button: QPushButton | None, role: str, extras: str = "", theme: str = "dark") -> None:
+def apply_theme_button_style(
+    button: QPushButton | QToolButton | None, role: str, extras: str = "", theme: str | None = None
+) -> None:
     if button is not None:
+        theme = theme or _resolve_widget_theme(button)
         button.setProperty("themeButtonRole", role)
         button.setProperty("themeButtonExtras", str(extras or ""))
         button.setStyleSheet(get_button_style_for_theme(role, extras, theme))
 
 
-def apply_semantic_button_style(button: QPushButton | None, role: str, extras: str = "") -> None:
-    if button is not None:
-        apply_theme_button_style(button, role, extras, _resolve_widget_theme(button))
+def apply_semantic_button_style(button: QPushButton | QToolButton | None, role: str, extras: str = "") -> None:
+    apply_theme_button_style(button, role, extras)
 
 
-def refresh_themed_buttons(root: QWidget | QApplication | None = None, theme: str = "dark") -> None:
-    theme = normalize_theme(theme)
+def refresh_themed_buttons(root: QWidget | QApplication | None = None, theme: str | None = None) -> None:
     if root is None:
         root = QApplication.instance()
     if root is None:
@@ -345,7 +346,7 @@ def apply_theme_dialog_button_box_style(
     *,
     ok_role: str,
     cancel_role: str,
-    theme: str = "dark",
+    theme: str | None = None,
     ok_extras: str = "",
     cancel_extras: str = "",
 ) -> None:
@@ -366,7 +367,8 @@ def apply_theme_dialog_button_box_style(
     )
 
 
-def _resolve_widget_theme(widget: QWidget | None, fallback: str = "dark") -> str:
+def _resolve_widget_theme(widget: QWidget | None, fallback: str | None = None) -> str:
+    """Honor an explicit widget palette, otherwise use an enabled application theme."""
     current = widget
     while isinstance(current, QWidget):
         theme = getattr(current, "current_theme", None)
@@ -378,15 +380,15 @@ def _resolve_widget_theme(widget: QWidget | None, fallback: str = "dark") -> str
     if isinstance(app, QApplication):
         app_theme = app.property("activeTheme")
         if isinstance(app_theme, str) and app_theme.strip():
-            return normalize_theme(app_theme.strip())
+            return application_theme(app_theme)
 
-    return normalize_theme(fallback)
+    return application_theme(fallback)
 
 
 def apply_theme_message_box_button_style(
     message_box: QMessageBox | None,
     *,
-    theme: str = "dark",
+    theme: str | None = None,
     role_overrides: dict | None = None,
     extras_overrides: dict | None = None,
 ) -> None:

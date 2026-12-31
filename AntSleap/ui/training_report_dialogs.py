@@ -39,6 +39,7 @@ try:
         BUTTON_ROLE_NEUTRAL,
         BUTTON_ROLE_RUN,
         BUTTON_ROLE_STOP,
+        _resolve_widget_theme,
         apply_semantic_button_style,
         apply_theme_dialog_button_box_style,
     )
@@ -56,6 +57,7 @@ except ImportError:
         BUTTON_ROLE_NEUTRAL,
         BUTTON_ROLE_RUN,
         BUTTON_ROLE_STOP,
+        _resolve_widget_theme,
         apply_semantic_button_style,
         apply_theme_dialog_button_box_style,
     )
@@ -66,7 +68,7 @@ class TrainingPreflightDialog(QDialog):
         super().__init__(parent)
         self.lang = lang
         self.preflight = dict(preflight or {})
-        self.current_theme = getattr(parent, "current_theme", "dark")
+        self.current_theme = _resolve_widget_theme(parent)
         self._accepted = False
         self._accepted_mixed_resolution = False
         self.setWindowTitle(tr("Training Preflight", self.lang))

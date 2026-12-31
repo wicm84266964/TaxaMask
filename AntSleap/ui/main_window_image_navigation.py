@@ -501,18 +501,66 @@ class MainWindowImageNavigationMixin:
         if name.lower() in existing_names:
             QMessageBox.information(self, tr("New Image Group", self.current_lang), tr("Image group already exists.", self.current_lang))
             return ""
+        group_id = self._append_image_group(name)
+        self._schedule_project_save()
+        self.refresh_file_list()
+        self._refresh_vlm_image_group_combo()
+        return group_id
+
+    def _append_image_group(self, name, *, preferred_id=None):
         groups = dict(self.project.project_data.get("image_groups", {}) or {})
         custom_groups = list(groups.get("custom_groups", []) or [])
-        group_id = self._safe_custom_image_group_id(name)
+        group_id = self._safe_custom_image_group_id(preferred_id or name)
         custom_groups.append({"id": group_id, "name": name[:80]})
         groups["custom_groups"] = custom_groups
         self.project.project_data["image_groups"] = groups
         if hasattr(self.project, "mark_sqlite_project_dirty"):
             self.project.mark_sqlite_project_dirty()
-        self._schedule_project_save()
-        self.refresh_file_list()
-        self._refresh_vlm_image_group_combo()
         return group_id
+
+    def _rework_group_id(self):
+        for key, label in self._custom_image_group_definitions():
+            if label.casefold() in {"rework", "重做分组", "重做"}:
+                return key
+        return ""
+
+    def _sync_rework_button(self):
+        item = self.file_list.currentItem()
+        path = item.data(Qt.UserRole) if item else None
+        self.btn_rework_image.setEnabled(bool(path) and item.data(Qt.UserRole + 2) != self._rework_group_id())
+
+    def _rework_current_image(self):
+        item = self.file_list.currentItem()
+        if item and self._same_project_image_path(item.data(Qt.UserRole), self.current_image):
+            self._move_to_rework([item.data(Qt.UserRole)])
+
+    def _move_to_rework(self, paths):
+        if self.canvas.is_drawing:
+            self.log(tr("Finish drawing or press Esc first.", self.current_lang))
+            return
+        group_id = self._rework_group_id()
+        images = set(self.project.project_data.get("images", []))
+        moving = {p for p in paths if p in images and (
+            not group_id or self.project.get_image_provenance(p).get("manual_image_group") != group_id
+        )}
+        if not moving:
+            return
+        # Choose the next sibling before the move changes the list order.
+        preferred = None
+        item = self.file_list.currentItem()
+        if item and item.data(Qt.UserRole) in moving:
+            for row in range(self.file_list.currentRow() + 1, self.file_list.count()):
+                sibling = self.file_list.item(row)
+                if sibling.data(Qt.UserRole + 2) != item.data(Qt.UserRole + 2):
+                    break
+                if sibling.data(Qt.UserRole) not in moving and not sibling.isHidden():
+                    preferred = sibling.data(Qt.UserRole)
+                    break
+        if not group_id:
+            group_id = self._append_image_group(tr("Rework", self.current_lang), preferred_id="rework")
+        if not preferred and self.current_image in moving:
+            self.image_list_group_collapsed[group_id] = False
+        self._apply_image_group_move(moving, group_id, preferred_image=preferred, keep_groups=True)
 
     def _set_image_manual_group(self, image_path, group_key):
         if not image_path or not hasattr(self.project, "get_image_provenance"):
@@ -533,11 +581,18 @@ class MainWindowImageNavigationMixin:
         allowed = {group_id for group_id, _label in self._all_image_group_definitions()}
         if key not in allowed:
             return
+        self._apply_image_group_move(paths, key)
+
+    def _apply_image_group_move(self, paths, key, *, preferred_image=None, keep_groups=False):
         for path in paths:
             self._set_image_manual_group(path, key)
-        self._remove_empty_custom_image_groups()
+        if not keep_groups:
+            self._remove_empty_custom_image_groups()
         self._schedule_project_save()
-        self.refresh_file_list()
+        if preferred_image:
+            self.refresh_file_list(preferred_image=preferred_image)
+        else:
+            self.refresh_file_list()
         self._refresh_vlm_image_group_combo()
         self.log(tr("Moved {0} image(s) to {1}.", self.current_lang).format(len(paths), self._image_group_display_name(key)))
 
@@ -675,6 +730,8 @@ class MainWindowImageNavigationMixin:
         m.addAction(tr("Mark Needs Manual Split", self.current_lang), self.mark_selected_manual_split_needed)
         m.addAction(tr("Clear Split Status", self.current_lang), self.clear_selected_split_status)
         m.addSeparator()
+        m.addAction(tr("Move selection to Rework", self.current_lang),
+                    lambda: self._move_to_rework(self._selected_image_paths()))
         m.addAction(tr("New Image Group", self.current_lang), self._move_selected_images_to_new_group)
         move_menu = m.addMenu(tr("Move to Image Group", self.current_lang))
         for group_id, label in self._image_group_move_target_definitions():
@@ -753,9 +810,9 @@ class MainWindowImageNavigationMixin:
             elif was_current_removed:
                 self._select_first_visible_image_after_removal(replacement_image)
 
-    def refresh_file_list(self, restore_selection=True, reuse_group_cache=False):
+    def refresh_file_list(self, restore_selection=True, reuse_group_cache=False, *, preferred_image=None):
         # 1. Remember the currently selected image path
-        current_selection_path = self.current_image
+        current_selection_path = preferred_image or self.current_image
 
         self.file_list.blockSignals(True) # Prevent signal spam during rebuild
         self.file_list.setUpdatesEnabled(False)
@@ -845,6 +902,7 @@ class MainWindowImageNavigationMixin:
             # Update the header label on the left side
             self._apply_image_list_header(state)
             self._refresh_training_scope_combo()
+            self._sync_rework_button()
         finally:
             self.file_list.setUpdatesEnabled(True)
             self.file_list.blockSignals(False)

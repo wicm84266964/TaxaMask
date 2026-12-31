@@ -32,6 +32,8 @@ class MainWindowShellMixin:
         self.current_lang = self.config.get("language", "en")
         # Keep a temporarily disabled preference intact across unrelated saves.
         self.current_theme = application_theme(self.config.get("theme"))
+        # Workbenches can be built before they belong to the main window's tab tree.
+        QApplication.instance().setProperty("activeTheme", self.current_theme)
         self.tif_workflow_enabled = _env_flag_enabled(EXPERIMENTAL_TIF_WORKFLOW_ENV)
         self.project = project_factory()
         self.project.set_known_relocated_roots(self.config.get("known_relocated_roots", []))
@@ -264,6 +266,12 @@ class MainWindowShellMixin:
         self.file_list.currentItemChanged.connect(self.on_file_selected)
         self.file_list.imagesDroppedToGroup.connect(self.move_images_to_group)
         left_layout.addWidget(self.file_list)
+        self.btn_rework_image = QPushButton()
+        self.btn_rework_image.setEnabled(False)
+        self.btn_rework_image.clicked.connect(self._rework_current_image)
+        self.file_list.currentItemChanged.connect(self._sync_rework_button)
+        apply_semantic_button_style(self.btn_rework_image, BUTTON_ROLE_NEUTRAL)
+        left_layout.addWidget(self.btn_rework_image)
         self.btn_add = QPushButton()
         self.btn_add.clicked.connect(self.add_images)
         apply_semantic_button_style(self.btn_add, BUTTON_ROLE_NEUTRAL)
@@ -343,7 +351,10 @@ class MainWindowShellMixin:
         self.shortcut_redo = QShortcut(QKeySequence("Ctrl+Y"), self.workbench_widget)
         self.shortcut_redo.activated.connect(self.canvas.redo)
         self.shortcut_save = QShortcut(QKeySequence.StandardKey.Save, self.workbench_widget)
-        for shortcut in (self.shortcut_undo, self.shortcut_redo, self.shortcut_save):
+        self.shortcut_rework = QShortcut(QKeySequence("F8"), self.workbench_widget)
+        self.shortcut_rework.setAutoRepeat(False)
+        self.shortcut_rework.activated.connect(self.btn_rework_image.click)
+        for shortcut in (self.shortcut_undo, self.shortcut_redo, self.shortcut_save, self.shortcut_rework):
             shortcut.setContext(Qt.WidgetWithChildrenShortcut)
         self.shortcut_save.activated.connect(lambda: self._flush_pending_project_save(force=True))
 
@@ -385,7 +396,13 @@ class MainWindowShellMixin:
         metadata_layout.addWidget(self.image_taxon_panel)
         self.label_structures = QLabel()
         self.label_structures.setObjectName("HeaderLabel")
-        metadata_layout.addWidget(self.label_structures)
+        structures_header = QHBoxLayout()
+        structures_header.addWidget(self.label_structures, 1)
+        self.btn_trait_review = QPushButton(tr("Trait review", self.current_lang))
+        self.btn_trait_review.setObjectName("workbenchTraitReviewButton")
+        apply_semantic_button_style(self.btn_trait_review, BUTTON_ROLE_NEUTRAL, "padding: 4px 8px;")
+        structures_header.addWidget(self.btn_trait_review)
+        metadata_layout.addLayout(structures_header)
         from .part_appearance import StructureTree
         self.part_list = StructureTree()
         self.part_list.color_requested.connect(self._choose_mask_color)
@@ -452,6 +469,11 @@ class MainWindowShellMixin:
         self.desc_box.setObjectName("LinkedDescriptionBox")
         metadata_layout.addWidget(self.desc_box)
         self.workbench_inspector_current_image_layout.addWidget(self.metadata_panel, 1)
+        from .trait_review import TraitReview
+        self.trait_review = TraitReview(self)
+        self.workbench_inspector_current_image_layout.addWidget(self.trait_review, 1)
+        self.btn_trait_review.clicked.connect(self.trait_review.open_review)
+        self.canvas.polygons_loaded.connect(self.trait_review.refresh)
 
         self.ai_panel = QWidget()
         apply_surface_role(self.ai_panel, SURFACE_ROLE_PANEL, "workbenchAIPanel")

@@ -127,6 +127,11 @@ class MainWindowPresentationMixin:
         self.btn_crop.setText(tr("Import & Crop", self.current_lang))
         self.btn_batch_split_panels.setText(tr("Batch Split Plates", self.current_lang))
         self.btn_add.setText(tr("+ Add Images", self.current_lang))
+        self.btn_rework_image.setText(tr("Move to Rework (F8)", self.current_lang))
+        self.btn_rework_image.setToolTip(tr(
+            "Keep annotations and move the current image to Rework. Continue with the next image in this group.",
+            self.current_lang,
+        ))
         self.label_project_images.setText(tr("PROJECT IMAGES", self.current_lang))
         self.label_taxonomy.setText(tr("Current image taxon", self.current_lang))
         taxon_tooltip = tr(
@@ -136,6 +141,8 @@ class MainWindowPresentationMixin:
         self.label_taxonomy.setToolTip(taxon_tooltip)
         self.genus_combo.setToolTip(taxon_tooltip)
         self.label_structures.setText(tr("Structures", self.current_lang))
+        self.btn_trait_review.setText(tr("Trait review", self.current_lang))
+        self.trait_review.retranslate()
         self._translate_instance_controls()
         if hasattr(self, "btn_rename_part"):
             self.btn_rename_part.setText(tr("Rename Structure", self.current_lang))

@@ -251,7 +251,7 @@ class ModelSettingsDatasetMixin:
             buttons,
             ok_role=BUTTON_ROLE_COMMIT,
             cancel_role=BUTTON_ROLE_STOP,
-            theme=getattr(getattr(self, "owner_window", None), "current_theme", "dark"),
+            theme=getattr(getattr(self, "owner_window", None), "current_theme", None),
         )
         buttons.accepted.connect(dialog.accept)
         layout.addWidget(buttons)

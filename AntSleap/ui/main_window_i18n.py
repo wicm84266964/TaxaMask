@@ -1,7 +1,40 @@
+try:
+    from AntSleap.core.ant_part_names import ANT_PART_NAMES, ANT_PART_ENGLISH
+except ImportError:
+    from core.ant_part_names import ANT_PART_NAMES, ANT_PART_ENGLISH
+
 # --- Localization ---
 TRANSLATIONS = {
     "zh": {
         "New instance": "新增实例",
+        "Trait review": "性状审阅",
+        "AntWiki original": "AntWiki 原文",
+        "Both": "中英对照",
+        "Show context": "查看上下文",
+        "Hide context": "收起上下文",
+        "Original annotation notes": "原标注备注",
+        "Full text": "小节全文",
+        "Possible matches to review": "同部位检索线索 · 待判读",
+        "Parent structure reference": "上级部位参考",
+        "No description or identification section in this snapshot.": "该快照缺少描述和鉴别小节。",
+        "Measurements at import": "导入时轮廓测量",
+        "Contour edited since import.": "轮廓已修改，以下为导入时的测量。",
+        "Multiple structures": "涉及多部位",
+        "Identification passage": "鉴别段",
+        "Review worker subtype": "需核工蚁亚型",
+        "Review leg position": "需核足位",
+        "Source text": "原文",
+        "Back to annotation": "返回标注",
+        "Structure and contour": "部位与轮廓",
+        "No trait text for this selection.": "当前部位暂无性状文字。",
+        "Saved description": "已保存的描述",
+        "No Chinese translation. Showing the original.": "暂无中文译文，显示原文。",
+        "No matching passage yet.": "尚未关联该部位的原文。",
+        "Mask measurements": "掩码测量",
+        "View source": "查看来源",
+        "Check worker subtype": "须先核工蚁亚型",
+        "Check leg position": "须先核足位",
+        "Fragment {0}": "断片 {0}",
         "Floating agent": "智能体悬浮窗",
         "Show or hide agent": "显示或隐藏智能体",
         "Add context": "带入当前页",
@@ -656,12 +689,9 @@ TRANSLATIONS = {
         "Matched {0} missing image path(s). Still unresolved: {1}.\n\nPreview:\n{2}\n\nApply this remap and save the project?": "已匹配 {0} 条缺失图片路径，仍未解决 {1} 条。\n\n预览：\n{2}\n\n是否应用这次重定位并保存项目？",
         "No missing image paths could be matched under the selected folder.": "在所选文件夹下没有匹配到缺失图片路径。",
         "Remapped {0} project image path(s).": "已重定位 {0} 条项目图片路径。",
-        "Head": "头部 (Head)",
-        "Mesosoma": "胸部 (Mesosoma)",
+        **ANT_PART_NAMES,
         "Thorax": "胸部 (Thorax)",
-        "Gaster": "腹部 (Gaster)",
-        "Mandible": "上颚 (Mandible)",
-        "Eye": "复眼 (Eye)",
+        "Eye": ANT_PART_NAMES["Compound eye"],
         "Unknown": "未知 (Unknown)",
         "Labeling Workbench": "标注工作台",
         "2D / STL part annotation": "2D / STL 部位标注",
@@ -697,6 +727,10 @@ TRANSLATIONS = {
         "Manual Split Needed": "待手动切分",
         "Custom Image Groups": "自定义图片分组",
         "New Image Group": "新建图片分组",
+        "Rework": "重做分组",
+        "Move to Rework (F8)": "移入重做分组 (F8)",
+        "Move selection to Rework": "将选中图片移入重做分组",
+        "Keep annotations and move the current image to Rework. Continue with the next image in this group.": "保留当前图的标注，移入重做分组，继续查看原组下一张。",
         "Move to Image Group": "移动到图片分组",
         "Clear Custom Image Group": "清除自定义图片分组",
         "Group Name:": "分组名称：",
@@ -1001,7 +1035,7 @@ TRANSLATIONS = {
 def tr(text, lang="en"):
     if lang == "zh":
         return TRANSLATIONS["zh"].get(text, text)
-    return text
+    return ANT_PART_ENGLISH.get(text, text) if isinstance(text, str) else text
 
 
 SECTION_TRANSLATIONS = {

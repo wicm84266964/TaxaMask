@@ -17,13 +17,40 @@ class MainWindowLiteratureBridgeMixin:
                 set_taxon(self.current_image, txt)
             self._schedule_project_save()
 
+    def _annotation_description_text(self):
+        """Keep a display-only translation out of annotation saves and exports."""
+        preview = getattr(self, "_description_preview", None)
+        text = self.desc_box.toPlainText()
+        return preview[1] if preview and text == preview[0] else text
+
     def update_db_description(self, p):
+        self._description_preview = None
+        if hasattr(self, "trait_review"):
+            self.trait_review.refresh()
+        self.desc_box.setPlaceholderText("")
+        self.label_description.clear()
         if p:
             saved_description = ""
             if self.current_image and hasattr(self.project, "get_part_description"):
                 saved_description = self.project.get_part_description(self.current_image, p)
+                entry = self._label_entry_for_image(self.current_image)
+                source = (entry.get("description_sources") or {}).get(p) or {}
+                if source.get("type") == "ant_traits_v2":
+                    rows = [r for r in source.get("trait_passages", []) if not r.get("condition")]
+                    imported = "\n\n".join(dict.fromkeys(r["original"] for r in rows))
+                    show_zh = (self.current_lang == "zh" and saved_description == imported
+                               and rows and all(r.get("zh") for r in rows))
+                    self.label_description.setText("中文性状" if show_zh else tr("AntWiki original", self.current_lang))
+                    self.desc_box.setPlaceholderText(tr("No matching passage yet.", self.current_lang))
+                    if show_zh:
+                        display = "\n\n".join(dict.fromkeys(r["zh"] for r in rows))
+                        self.desc_box.setPlainText(display)
+                        self._description_preview = (self.desc_box.toPlainText(), saved_description)
+                    else:
+                        self.desc_box.setPlainText(saved_description)
+                    return
             if saved_description:
-                self.desc_box.setText(saved_description)
+                self.desc_box.setPlainText(saved_description)
             else:
                 self.desc_box.setText(self.db.query_trait_description(self.genus_combo.currentText(), category_of(p)))
 
@@ -326,13 +353,16 @@ class MainWindowLiteratureBridgeMixin:
         clean_text = str(description_text or "").strip()
         if not self.current_image or not clean_part or not clean_text:
             return
-        existing = self.desc_box.toPlainText().strip()
+        existing = self._annotation_description_text().strip()
         missing_prefix = "No description found for "
         if append and existing and not existing.startswith(missing_prefix) and clean_text not in existing:
             final_text = f"{existing}\n\n{clean_text}"
         else:
             final_text = clean_text
-        self.desc_box.setText(final_text)
+        self.label_description.clear()
+        self.desc_box.setPlaceholderText("")
+        self._description_preview = None
+        self.desc_box.setPlainText(final_text)
         self._ensure_workbench_description_visible()
         set_part_description = getattr(self.project, "set_part_description", None)
         if callable(set_part_description):
@@ -354,6 +384,8 @@ class MainWindowLiteratureBridgeMixin:
         self.log(tr("Applied literature description for {0}.", self.current_lang).format(clean_part))
 
     def _ensure_workbench_description_visible(self):
+        if hasattr(self, "trait_review") and not self.trait_review.isHidden():
+            self.trait_review.close_review()
         if hasattr(self, "workbench_heading"):
             self.workbench_heading.right.setChecked(True)
         if hasattr(self, "workbench_inspector_tabs"):

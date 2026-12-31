@@ -58,6 +58,36 @@ class SharedThemeTests(unittest.TestCase):
                 finally:
                     dialog.close()
 
+    def test_unparented_buttons_and_dialogs_use_enabled_theme_before_startup(self):
+        from PySide6.QtWidgets import QDialogButtonBox, QMessageBox
+        from AntSleap.ui.style import (
+            BUTTON_ROLE_COMMIT, BUTTON_ROLE_STOP, apply_theme_button_style,
+            apply_theme_dialog_button_box_style, apply_theme_message_box_button_style,
+            refresh_themed_buttons,
+        )
+        previous = self.app.property("activeTheme")
+        self.addCleanup(self.app.setProperty, "activeTheme", previous)
+        for old_theme in (None, "dark", "light"):
+            with self.subTest(active_theme=old_theme):
+                self.app.setProperty("activeTheme", old_theme)
+                neutral = QPushButton()
+                apply_semantic_button_style(neutral, BUTTON_ROLE_NEUTRAL, "padding: 4px 5px;")
+                tool = QToolButton()
+                apply_theme_button_style(tool, BUTTON_ROLE_COMMIT)
+                box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+                apply_theme_dialog_button_box_style(box, ok_role=BUTTON_ROLE_COMMIT, cancel_role=BUTTON_ROLE_STOP)
+                message = QMessageBox()
+                message.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+                apply_theme_message_box_button_style(message)
+                self.assertIn("background: #1c1c1c", neutral.styleSheet())
+                for button in (tool, box.button(QDialogButtonBox.Ok), message.button(QMessageBox.Yes)):
+                    self.assertIn("background: #e8c547", button.styleSheet())
+                for button in (box.button(QDialogButtonBox.Cancel), message.button(QMessageBox.No)):
+                    self.assertIn("background: #111111", button.styleSheet())
+                refresh_themed_buttons(neutral)
+                self.assertIn("padding: 4px 5px", neutral.styleSheet())
+                self.assertNotIn("qlineargradient", neutral.styleSheet())
+
     def test_black_gold_agent_and_action_buttons_do_not_reuse_blue(self):
         from types import SimpleNamespace
         from AntSleap.ui.taxamask_agent_panel import TaxaMaskAgentPanel
